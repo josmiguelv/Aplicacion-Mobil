@@ -2452,7 +2452,7 @@ function vibrateConfirmedOrderStage(stage){
  if(typeof navigator==='undefined'||typeof navigator.vibrate!=='function')return;
  try{navigator.vibrate(stage==='DELIVERED'?[200,100,200]:250)}catch{}
 }
-async function refreshLiveTracking(){
+async function refreshLiveTracking({manual=false}={}){
  if(trackingPollBusy)return;
  const order=visibleLiveOrder(),api=window.B3OrderAvailability;
  const entry=order?.interactionId?api?.readOrderInteraction?.(order.interactionId):null;
@@ -2462,7 +2462,11 @@ async function refreshLiveTracking(){
  trackingPollBusy=true;
  let nextDelay=10000;
  try{
-  const result=await api.readTrackingMessages(entry);
+  // My Orders, order detail and explicit refreshes remain interactive;
+  // only automatic tracking uses the low-priority GET budget.
+  const background=!manual&&st.stage!=='orderDetail'&&
+   !(st.stage==='app'&&st.tab==='pedidos');
+  const result=await api.readTrackingMessages(entry,{background});
   if(!result.available)return;
   observeChatConversationState(order.interactionId,result.conversationState);
   const messages=result.messages;
@@ -4801,7 +4805,7 @@ if(b.dataset.orderOpen){
  const o=findLocalOrder(b.dataset.orderOpen);if(!o)return;
  selectedOrderId=o.id;screen('orderDetail');return;
 }
-if(b.hasAttribute('data-tracking-refresh')){void refreshLiveTracking();return}
+if(b.hasAttribute('data-tracking-refresh')){void refreshLiveTracking({manual:true});return}
 if(b.dataset.repeatOrder||b.hasAttribute('data-fav-reorder')){
  const from=b.dataset.repeatOrder?findLocalOrder(b.dataset.repeatOrder)?.items:st.favorite?.items;
  if(!Array.isArray(from)||!from.length)return;
