@@ -118,10 +118,12 @@
       pending.resolve(reply);
     }
   }
-  // Conservative shared 60s window: server-side POST throttling can count
-  // prior GETs as well. Separate priorities, NOT independent quotas.
-  // Reserve space for CREATE, both FORMs and payment while restricting
-  // background reads/registrations. Never store customer data or credentials.
+  // Administrator's live route uses a shared IP counter but applies a
+  // 60/min GET ceiling and a 10/min POST ceiling. A six-slot Android GET
+  // ceiling blocked authenticated agent decisions for 50+ seconds even
+  // though the server could answer immediately. Allow decision GETs up
+  // to a conservative 30/min while keeping the POST guard and real 429
+  // cooldown. No payloads, identifiers or customer data are recorded.
   const TRAFFIC_KEY='b3-mobile-interaction-traffic-v1';
   const TRAFFIC_OPS=new Set(['AGENT_AVAILABILITY','INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_CHAT_TEXT',
     'INTERACTION_STATUS','INTERACTION_CANCEL','INTERACTION_COMMUNICATION_CLOSE','INTERACTION_DEVICE','INTERACTION_PAYMENT',
@@ -131,18 +133,18 @@
     'INTERACTION_PAYMENT_FORM','INTERACTION_PAYMENT','INTERACTION_RECEIPT_UPLOAD',
     'INTERACTION_CANCEL','INTERACTION_COMMUNICATION_CLOSE']);
   function trafficAllowance(action){
-    // WebSocket events must be able to promote a queued, authenticated read;
-    // unlike background polling, the notification is relevant to a reply.
-    if(action.operation==='INTERACTION_STATUS')return action.wsWake===true?8:6;
+    // Critical order/payment decisions must never wait behind the former
+    // six-status reservation. GET responses are authorized by the server,
+    // and the server applies its own GET 60/min IP limiter.
+    if(action.operation==='INTERACTION_STATUS')return action.wsWake===true?36:30;
     if(CRITICAL_TRAFFIC_OPS.has(action.operation))return 10;
-    // Push registration, availability checks and noncritical requests cannot
-    // exhaust the shared window ahead of customer-facing FORM operations.
+    // Keep noncritical device/availability calls sparse.
     return 7;
   }
   function recentInteractionCalls(now=Date.now()){
     try{
       const rows=JSON.parse(root.localStorage.getItem(TRAFFIC_KEY)||'[]');
-      return Array.isArray(rows)?rows.filter(n=>Number.isFinite(n)&&n<=now&&now-n<61000).slice(-20):[];
+      return Array.isArray(rows)?rows.filter(n=>Number.isFinite(n)&&n<=now&&now-n<61000).slice(-70):[];
     }catch(_){return []}
   }
   function traceNetwork(action,stage,elapsed=0){
