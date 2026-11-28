@@ -996,10 +996,10 @@
       const match=parsed.pathname.match(/^\/api\/v1\/mobile\/payment-receipts\/images\/([0-9a-f-]{36})$/i);
       // The Administrator signs every receipt capability URL with ?s=<HMAC>.
       // Reject unsigned or extra-parameter URLs; do NOT strip the signature.
-      const signed=parsed.searchParams;
+      const signed=parsed.searchParams,keys=[...signed.keys()];
       if(parsed.protocol!=='https:'||parsed.username||parsed.password||parsed.hash||
          parsed.port||parsed.hostname.length<4||parsed.origin==='null'||
-         signed.size!==1||!signed.has('s')||
+         keys.length!==1||keys[0]!=='s'||
          !/^[0-9a-f]{64}$/i.test(signed.get('s')||'')||
          !match)throw Error('INVALID_SIGNED_RECEIPT_URL');
       imageId=match[1];
