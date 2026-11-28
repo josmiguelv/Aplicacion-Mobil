@@ -993,16 +993,23 @@ function syncOrderSocket(entry){
   ['PENDING','SUBMITTING'].includes(entry.status)&&
   entry.agentDecision!=='ACCEPTED'&&entry.agentDecision!=='REJECTED'&&
   !b3TerminalChatIds.has(entry.interactionId);
- const awaitingPaymentDecision=entry?.interactionId&&
+ const ongoingAcceptedConversation=entry?.interactionId&&
   entry.status==='ACCEPTED'&&entry.agentDecision==='ACCEPTED'&&
-  entry.paymentConfirmation?.status==='SENT'&&
-  !b3TerminalChatIds.has(entry.interactionId);
- const selected=awaitingFirstDecision||awaitingPaymentDecision?entry:openedEligible?opened:entry;
+  !['CLOSED','RESOLVED'].includes(entry.operationalConversationStatus)&&
+  !b3ChatClosedByServer.has(entry.interactionId)&&
+  !b3TerminalChatIds.has(entry.interactionId)&&
+  !window.B3OrderAvailability?.isCommunicationCloseConfirmed?.(entry.interactionId)&&
+  !st.orders?.some(o=>o?.interactionId===entry.interactionId&&
+   ['DELIVERED','CANCELLED'].includes(o.status));
+ const awaitingPaymentDecision=ongoingAcceptedConversation&&
+  entry.paymentConfirmation?.status==='SENT';
+ const selected=awaitingFirstDecision||ongoingAcceptedConversation?
+  entry:openedEligible?opened:entry;
  const eligible=selected?.interactionId&&selected?.idempotencyKey&&
   selected?.body?.appId&&selected?.body?.storeId&&
   !b3TerminalChatIds.has(selected.interactionId)&&
   ['PENDING','ACCEPTED'].includes(selected.status)&&
-  (openedEligible||awaitingPaymentDecision||
+  (openedEligible||ongoingAcceptedConversation||
    selected.agentDecision!=='ACCEPTED'&&selected.agentDecision!=='REJECTED');
  const identity=eligible?[selected.interactionId,selected.idempotencyKey,selected.body.storeId].join(':'):'';
  if(identity===b3OrderSocketSubscription)return;
@@ -1230,7 +1237,8 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
      message:'Recuperando la solicitud original sin duplicarla.'};render();
    }
    await api.createInteraction(entry);
-   window.AndroidBridge?.requestPersonalPushToken?.();
+   // A resumed CREATE still has to send its first FORM before any optional
+   // device registration or status reads can consume the request budget.
   }
   if(entry.cancelRequested){
    if(!entry.interactionId)throw Error('Esperando identificar la solicitud antes de cancelarla.');
@@ -1263,6 +1271,14 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
     if(st.stage==='chat')screen('availability');
     await completeAcceptedQuote(entry);
    }
+   return;
+  }
+  // The first FORM is the first chat message. A history/status GET before
+  // its POST acknowledgement is not an approval check: it burns capacity
+  // needed by the form and can defer delivery for tens of seconds.
+  if(entry.messageDelivered!==true&&
+     (entry.body?.customer||entry.orderForm?.title==='VALIDACIÓN DE RECOJO')){
+   b3FlowTrace('WAIT_FIRST_FORM_ACK');
    return;
   }
   const pollStarted=performance.now();
@@ -3914,6 +3930,12 @@ async function fetchOrderChatMessages(id){
  const api=window.B3OrderAvailability;
  const entry=chatEntry();
  if(entry?.interactionId!==id)return;
+ // The conversation is already established, but there is no first agent
+ // response to fetch before the opening FORM has been acknowledged.
+ if(entry.messageDelivered!==true&&entry.agentDecision!=='ACCEPTED'){
+  refreshChatTimeline();
+  return;
+ }
  if(b3ChatStatusInFlight.has(id)){b3ChatPendingRefresh.add(id);return}
  b3ChatStatusInFlight.add(id);
  try{
