@@ -880,6 +880,7 @@ function interactionMatchesCart(entry,address,district){
 let b3OrderEventWakeQueued=false;
 let b3WsWakeAt=0;
 let b3WsLastCheckAt=0;
+let b3PendingVerifiedApproval=null;
 window.addEventListener('b3-order-ws-health',event=>{
  const state=event?.detail?.state;
  if(['OPEN','CLOSED','FAILED','REJECTED'].includes(state))
@@ -890,6 +891,7 @@ window.addEventListener('b3-order-status-event',event=>{
  const payload=event?.detail;
  if(!payload||!['INTERACTION_UPDATED','INTERACTION_SYNC_REQUIRED'].includes(payload.type)||
     typeof payload.interactionId!=='string')return;
+ console.info('[B3 order timing] ws_hint',payload.type);
  // WSS is a notification, not message content. Fetch verified history
  // for exactly the currently opened order's interaction.
  if(chatOverlay&&chatEntry()?.interactionId===payload.interactionId){
@@ -971,12 +973,13 @@ function agentStatusPollDelay(delay=6000,entry=null){
   return 1200;
  }
  // One additional prompt read after the first check, then fall back to
- // the conservative interval. The existing traffic gate remains authoritative.
+ // the conservative interval. This counter is advanced only by the scheduler,
+ // never a second time in the polling finally block.
  if(entry?.interactionId&&entry.messageDelivered===true&&
     entry.agentDecision!=='ACCEPTED'&&entry.agentDecision!=='REJECTED'&&
     entry.status==='PENDING'&&b3InitialApprovalReads.get(entry.interactionId)===1){
   b3InitialApprovalReads.set(entry.interactionId,2);
-  return 4500;
+  return 3500;
  }
  return Math.max(10500,Number.isFinite(delay)?delay:10500);
 }
@@ -1292,6 +1295,16 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
   refreshChatTimeline();
   const current=api?.readInteraction?.();
   syncOrderSocket(current);
+  const verified=b3PendingVerifiedApproval;
+  if(verified?.interactionId===current?.interactionId&&
+     ['PENDING','ACCEPTED'].includes(current.status)&&
+     current.agentDecision!=='ACCEPTED'&&current.agentDecision!=='REJECTED'){
+   b3PendingVerifiedApproval=null;
+   stopAgentDecisionPoll();
+   void pollAgentDecision(false,verified.status);
+   return;
+  }
+  if(verified)b3PendingVerifiedApproval=null;
   if(b3OrderEventWakeQueued){
    b3OrderEventWakeQueued=false;
    if(current?.interactionId&&['PENDING','ACCEPTED'].includes(current.status)&&
@@ -1303,7 +1316,9 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
     return;
    }
   }
-  retryMs=agentStatusPollDelay(retryMs);
+  // The scheduler itself chooses and consumes the next fast-check slot.
+  // Calling agentStatusPollDelay here as well skipped the 3.5s check and
+  // jumped straight to 10.5s after only one read.
   if(['PENDING','SUBMITTING'].includes(current?.status)||
      current?.status==='ACCEPTED'&&(current.agentDecision!=='ACCEPTED'||
       st.stage==='availability'||st.stage==='chat'&&!current.paymentExpiresAt))
@@ -3809,12 +3824,19 @@ async function fetchOrderChatMessages(id){
   if(result.available===true&&result.verifiedStatus&&
      current?.interactionId===id&&['PENDING','ACCEPTED'].includes(current.status)&&
      current.agentDecision!=='ACCEPTED'&&current.agentDecision!=='REJECTED'&&
-     !agentDecisionPolling&&Array.isArray(result.messages)&&
+     Array.isArray(result.messages)&&
      result.messages.some(m=>['aceptar','acepto','aceptado','aceptada','rechazar','rechazado','rechazada'].includes(
       String(m.text||'').trim().toLocaleLowerCase('es-PE').replace(/[.!]+$/,'').trim()))){
-   stopAgentDecisionPoll();
+   // If an earlier status GET is in flight, don't throw away this newer,
+   // authenticated chat snapshot and wait 10.5 seconds for another GET.
+   b3PendingVerifiedApproval={interactionId:id,status:result.verifiedStatus};
    console.info('[B3 order timing] verified_chat_approval_reused');
-   void pollAgentDecision(false,result.verifiedStatus);
+   if(!agentDecisionPolling){
+    const pending=b3PendingVerifiedApproval;
+    b3PendingVerifiedApproval=null;
+    stopAgentDecisionPoll();
+    void pollAgentDecision(false,pending.status);
+   }
   }
  }catch(error){console.warn('[B3 chat] Read failed',error?.message||'UNAVAILABLE')}
  finally{
