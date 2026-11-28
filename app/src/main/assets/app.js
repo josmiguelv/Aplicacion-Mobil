@@ -1024,6 +1024,7 @@ function scheduleAgentDecisionPoll(delay=2000){
   agentStatusPollDelay(delay,entry));
 }
 async function completeAcceptedQuote(entry){
+ const transitionStarted=performance.now();
  const api=window.B3OrderAvailability;
  if(acceptedQuoteInteractionId!==entry.interactionId){acceptedQuoteInteractionId=entry.interactionId;acceptedQuoteFailures=0;acceptedQuotePaused=false;}
  const original=acceptedInteractionSnapshot(entry);
@@ -1097,6 +1098,7 @@ async function completeAcceptedQuote(entry){
  // Do not leave the tracking chat covering the payment choices after acceptance.
  closeChatOverlay();
  screen('payment');
+ b3OrderTiming('first_approval_to_payment_screen',transitionStarted);
  showOrderAcceptedOnce(entry);
  return true;
 }
@@ -3637,10 +3639,15 @@ async function submitPickupRequest(){
  }finally{pickupRequestBusy=false;if(st.stage==='pickupRequestPending')render();}
 }
 function completeAcceptedPickup(entry){
+ const transitionStarted=performance.now();
  if(entry?.status!=='ACCEPTED'||entry.agentDecision!=='ACCEPTED'||entry.messageDelivered!==true)return;
  if(st.mode!=='pickup'||entry.body?.storeId!==st.store)return;
  const api=window.B3OrderAvailability;
- try{api.startLocalPaymentWindow(entry,publishedPaymentWaitMinutes);pickupRequestError='';if(st.stage==='availability')screen('payment');}
+ try{
+  api.startLocalPaymentWindow(entry,publishedPaymentWaitMinutes);
+  pickupRequestError='';
+  if(st.stage==='availability'){screen('payment');b3OrderTiming('pickup_approval_to_payment_screen',transitionStarted)}
+ }
  catch(error){pickupRequestError=String(error.message||'No se pudo habilitar el pago');render();}
 }
 function pickupAgentWaitView(entry,{preparing=false}={}){
@@ -3795,7 +3802,7 @@ async function fetchOrderChatMessages(id){
      result.messages.some(m=>['aceptar','acepto','aceptado','aceptada','rechazar','rechazado','rechazada'].includes(
       String(m.text||'').trim().toLocaleLowerCase('es-PE').replace(/[.!]+$/,'').trim()))){
    stopAgentDecisionPoll();
-   b3OrderTiming('approval_from_chat_history',performance.now());
+   console.info('[B3 order timing] verified_chat_approval_reused');
    void pollAgentDecision(false,result.verifiedStatus);
   }
  }catch(error){console.warn('[B3 chat] Read failed',error?.message||'UNAVAILABLE')}
