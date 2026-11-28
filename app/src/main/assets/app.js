@@ -974,8 +974,8 @@ window.addEventListener('b3-order-status-event',event=>{
   if(!b3ChatEventTimers.has(id)){
    b3ChatEventTimers.set(id,setTimeout(()=>{
     b3ChatEventTimers.delete(id);
-    if(chatOverlay&&chatEntry()?.interactionId===id)void fetchOrderChatMessages(id);
-   },300));
+    if(chatOverlay&&chatEntry()?.interactionId===id)void fetchOrderChatMessages(id,{wsWake:true});
+   },250));
   }
  }
  const entry=window.B3OrderAvailability?.readInteraction?.();
@@ -4112,20 +4112,15 @@ function openOrderConversation(id){
 }
 // Both the transcript and the send preflight share one authenticated status
 // read per order, avoiding a false "closed" while the initial history loads.
-const b3ChatReadPromises=new Map();
-function readVerifiedChatState(entry){
- const id=entry?.interactionId,api=window.B3OrderAvailability;
- if(!id||!api?.readTrackingMessages)
+function readVerifiedChatState(entry,{background=false,wsWake=false}={}){
+ const api=window.B3OrderAvailability;
+ if(!entry?.interactionId||!api?.readTrackingMessages)
   return Promise.reject(Error('No se puede verificar esta conversación.'));
- if(b3ChatReadPromises.has(id))return b3ChatReadPromises.get(id);
- const operation=Promise.resolve().then(()=>api.readTrackingMessages(entry));
- const shared=operation.finally(()=>{
-  if(b3ChatReadPromises.get(id)===shared)b3ChatReadPromises.delete(id);
- });
- b3ChatReadPromises.set(id,shared);
- return shared;
+ // The API coalesces and promotes identical authenticated GETs.
+ // A second promise cache masked WebSocket priority upgrades.
+ return api.readTrackingMessages(entry,{background,wsWake});
 }
-async function fetchOrderChatMessages(id){
+async function fetchOrderChatMessages(id,{background=false,wsWake=false}={}){
  const api=window.B3OrderAvailability;
  const entry=chatEntry();
  if(entry?.interactionId!==id)return;
@@ -4136,10 +4131,13 @@ async function fetchOrderChatMessages(id){
   refreshChatTimeline();
   return;
  }
- if(b3ChatStatusInFlight.has(id)){b3ChatPendingRefresh.add(id);return}
+ if(b3ChatStatusInFlight.has(id)){
+  if(wsWake)void readVerifiedChatState(entry,{wsWake:true}).catch(()=>{});
+  b3ChatPendingRefresh.add(id);return;
+ }
  b3ChatStatusInFlight.add(id);
  try{
-  const result=await readVerifiedChatState(entry);
+  const result=await readVerifiedChatState(entry,{background,wsWake});
   if(result.available===true)b3ChatReceived.set(id,result.messages);
   observeChatConversationState(id,result.conversationState);
   // The chat has already received the authenticated status response used by
@@ -4378,14 +4376,15 @@ function openChatOverlay(id=null){
  if(list)list.scrollTop=list.scrollHeight;
  const entry=chatEntry();
  syncOrderSocket(window.B3OrderAvailability?.readInteraction?.());
- if(entry?.interactionId)void fetchOrderChatMessages(entry.interactionId);
- // HTTP fallback while chat is visible, never one poll per order.
+ if(entry?.interactionId)void fetchOrderChatMessages(entry.interactionId,{wsWake:true});
+ // WSS drives replies; sparse fallback recovers missed notifications
+ // without exhausting the shared GET/POST counter before customer text.
  if(b3ChatFallbackTimer!==null)clearInterval(b3ChatFallbackTimer);
  b3ChatFallbackTimer=setInterval(()=>{
   const active=chatOverlay?chatEntry():null;
   if(active?.interactionId&&document.visibilityState==='visible')
-   void fetchOrderChatMessages(active.interactionId);
- },25000);
+   void fetchOrderChatMessages(active.interactionId,{background:true});
+ },12000);
 }
 function closeChatOverlay(){
  if(!chatOverlay)return;
