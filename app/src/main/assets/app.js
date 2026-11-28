@@ -1036,18 +1036,38 @@ function b3OrderTiming(stage,started){
  // Solo etapa y duracion: nunca identificadores, telefonos ni direcciones.
  console.info('[B3 order timing]',stage,Math.round(performance.now()-started)+'ms');
 }
+function b3FlowTrace(stage,elapsed=0){
+ try{window.AndroidBridge?.orderFlowDiagnostic?.('B3_'+stage,
+  Math.max(0,Math.min(300000,Math.round(elapsed))))}catch(_){}
+}
 let formDeliveryPending=null;
 function ensureFormDelivery(entry){
+ b3FlowTrace('FORM_SCHEDULER_ENTER');
  if(!entry?.interactionId||!(entry.body?.customer||entry.orderForm?.title==='VALIDACIÓN DE RECOJO')||entry.messageDelivered===true||
     entry.messageDeliveryUncertain===true||entry.messageDeliveryBlocked===true||
     (Number.isFinite(entry.messageRetryAt)&&entry.messageRetryAt>Date.now())||
-    !['PENDING','ACCEPTED'].includes(entry.status)||formDeliveryPending)return;
+    !['PENDING','ACCEPTED'].includes(entry.status)||formDeliveryPending){
+  if(formDeliveryPending)b3FlowTrace('FORM_SCHEDULER_BUSY');
+  else if(entry?.messageRetryAt>Date.now())b3FlowTrace('FORM_SCHEDULER_COOLDOWN',
+    entry.messageRetryAt-Date.now());
+  else if(entry?.messageDeliveryUncertain)b3FlowTrace('FORM_SCHEDULER_UNCERTAIN');
+  else if(entry?.messageDeliveryBlocked)b3FlowTrace('FORM_SCHEDULER_BLOCKED');
+  else if(entry?.messageDelivered===true)b3FlowTrace('FORM_SCHEDULER_ALREADY_SENT');
+  else b3FlowTrace('FORM_SCHEDULER_NOT_READY');
+  return;
+ }
  const started=performance.now(),interactionId=entry.interactionId;
- formDeliveryPending=Promise.resolve().then(()=>window.B3OrderAvailability.sendInteractionMessage(entry))
+ b3FlowTrace('FORM_TASK_SCHEDULED');
+ formDeliveryPending=Promise.resolve().then(()=>{
+   b3FlowTrace('FORM_TASK_STARTED',performance.now()-started);
+   return window.B3OrderAvailability.sendInteractionMessage(entry);
+  })
   .catch(error=>{
+   b3FlowTrace('FORM_TASK_FAILED',performance.now()-started);
    // El cliente mantiene la proteccion de idempotencia y el motivo de bloqueo.
    console.warn('[B3 order] FORM delivery not confirmed',error?.code||'HTTP_ERROR');
   }).finally(()=>{
+   b3FlowTrace('FORM_TASK_FINISHED',performance.now()-started);
    b3OrderTiming('form_delivery',started);
    formDeliveryPending=null;
    const current=window.B3OrderAvailability?.readInteraction?.();
@@ -1152,6 +1172,7 @@ async function completeAcceptedQuote(entry){
  // Do not leave the tracking chat covering the payment choices after acceptance.
  closeChatOverlay();
  screen('payment');
+ b3FlowTrace('FIRST_PAYMENT_SCREEN',performance.now()-transitionStarted);
  b3OrderTiming('first_approval_to_payment_screen',transitionStarted);
  showOrderAcceptedOnce(entry);
  return true;
@@ -1245,6 +1266,7 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
    return;
   }
   if(result.decision==='ACCEPTED'){
+   b3FlowTrace('FIRST_ACCEPT_VERIFIED');
    const updated=api.readInteraction?.()||entry;
    if(updated.orderForm?.title==='VALIDACIÓN DE RECOJO'){
     if(updated.messageDelivered===true){revealVerifiedResponse(updated,'order','ACCEPTED');completeAcceptedPickup(updated);}
@@ -1467,6 +1489,7 @@ async function requestBackendOrderAvailability({address,district,run,silent}){
  render();
  let response;
  deliveryValidationStep='CREANDO_INTERACCION';
+ b3FlowTrace('CREATE_CALL_START');
  try{response=await api.createInteraction(entry)}
  catch(error){
   // A 503 or lost HTTP acknowledgement cannot prove the conversation was not created.
@@ -1478,6 +1501,7 @@ async function requestBackendOrderAvailability({address,district,run,silent}){
   }
   throw error;
  }
+ b3FlowTrace('CREATE_CALL_FINISHED');
  if(entry.interactionId){window.AndroidBridge?.requestPersonalPushToken?.();syncOrderSocket(entry);}
  if(!active())return false;
  if(response.status!=='PENDING')throw Error('No se confirmó la solicitud pendiente.');
@@ -1489,6 +1513,7 @@ async function requestBackendOrderAvailability({address,district,run,silent}){
   deliveryValidationStep='ENTREGANDO_DETALLE';
   // Enviar FORM en paralelo: el polling puede detectar la respuesta del
   // asesor aunque la confirmacion de entrega tarde. Nunca permite pagar sin ACK.
+  b3FlowTrace('FIRST_FORM_DISPATCH');
   ensureFormDelivery(entry);
  }
  // Prepare the accepted-store delivery fee during the human approval wait.
