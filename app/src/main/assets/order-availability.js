@@ -1282,7 +1282,22 @@
   }
   async function cancelInteraction(entry,{reason='MODIFY'}={}){
     if(!entry||!UUID.test(entry.idempotencyKey))throw Error('No hay solicitud que cancelar.');
-    if(entry.status==='CANCELLED')return {status:'CANCELLED'};
+    // Every server-confirmed customer cancellation persists its own independent
+    // communication-close request BEFORE the caller navigates or clears state.
+    // Never send a close request for an order that was never created remotely.
+    const preserveClose=()=>{
+      if(!UUID.test(entry.interactionId||''))return;
+      try{
+        queueCommunicationClose(entry,'CLIENT_CANCELLED');
+        void flushCommunicationCloses();
+      }catch(error){
+        console.warn('[B3 order] Cancellation close queue unavailable',error?.code||'QUEUE_FAILED');
+      }
+    };
+    if(entry.status==='CANCELLED'){
+      preserveClose();
+      return {status:'CANCELLED'};
+    }
     if(!UUID.test(entry.interactionId)){
       entry.status='CANCELLED';persistInteraction(entry);
       recordActivity(entry,'cancelled_before_send');
@@ -1294,6 +1309,7 @@
       throw responseError(response,'No se pudo notificar la cancelación de la solicitud');
     entry.status='CANCELLED';persistInteraction(entry);
     recordActivity(entry,'cancelled');
+    preserveClose();
     return response.data;
   }
   async function submitOrderSurvey({interactionId,storeId,idempotencyKey,rating,tags,comment}){
