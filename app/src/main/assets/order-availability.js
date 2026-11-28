@@ -132,17 +132,13 @@
   async function waitForTrafficBudget(action){
     if(!TRAFFIC_OPS.has(action.operation))return;
     const statusRead=action.operation==='INTERACTION_STATUS';
-    // Payment needs POST upload, GET baseline, POST FORM after acceptance.
-    // Preserve slots while the customer is waiting for the adviser.
-    const entry=readInteraction();
-    const awaitingDecision=statusRead&&['SUBMITTING','PENDING'].includes(entry?.status)&&
-      !entry?.paymentConfirmation;
-    // WSS hints get reserved read capacity without bypassing the
-    // 60-second traffic cap or server-issued 429 cooldown.
-    // Seven ordinary pre-approval slots leave room for the payment flow;
-    // a real socket wake may consume one additional reserved status slot.
-    const allowance=statusRead&&action.wsWake===true&&awaitingDecision?8:
-      awaitingDecision?7:9;
+    // The Administrator uses a 60/min GET threshold and a 10/min POST
+    // threshold (shared per IP). Its GET limit is NOT the seven-request
+    // Android-only gate that previously delayed an already received acceptance.
+    // WSS is primary; normal GET fallback is sparse, so retain a generous
+    // but bounded safety ceiling for GET and reserve the tighter gate for POST.
+    // An actual HTTP 429 still activates the existing server-cooldown logic.
+    const allowance=statusRead?40:9;
     while(true){
       const now=Date.now(),rows=recentInteractionCalls(now);
       const next=Math.max(blockedUntil,rows.length>=allowance?rows[0]+61000:now);
