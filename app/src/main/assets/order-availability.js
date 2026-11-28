@@ -1255,9 +1255,18 @@
        /[\x00-\x09\x0b-\x1f]/.test(text))
       throw Error('Mensaje de chat inválido.');
     if(chatSendInFlight.has(entry.interactionId))throw Error('Espera a que termine el envío anterior.');
-    if(entry.agentDecision!=='ACCEPTED'||entry.status!=='ACCEPTED'||
-       ['CLOSED','RESOLVED'].includes(entry.operationalConversationStatus))
-      throw Error('La conversación no está disponible para enviar mensajes.');
+    // For delivery, immediate pickup and scheduled pickup alike, a local
+    // UI snapshot cannot authorize sending. Check the CURRENT locally
+    // persisted, server-verified commercial decision for the exact order.
+    const live=readInteraction();
+    const latest=live?.interactionId===entry.interactionId?
+      live:readOrderInteraction(entry.interactionId);
+    if(!latest||latest.idempotencyKey!==entry.idempotencyKey||
+       latest.body?.storeId!==entry.body?.storeId||
+       latest.agentDecision!=='ACCEPTED'||latest.status!=='ACCEPTED'||
+       ['CLOSED','RESOLVED'].includes(latest.operationalConversationStatus)||
+       isCommunicationCloseConfirmed(entry.interactionId))
+      throw Error('El chat solo permite enviar mensajes después de la aceptación y mientras la conversación esté abierta.');
     chatSendInFlight.add(entry.interactionId);
     try{
       const result=await nativeRequest({operation:'INTERACTION_CHAT_TEXT',
