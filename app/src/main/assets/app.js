@@ -3545,7 +3545,7 @@ function isPaymentFormReady(){
 }
 function paymentWaiting(){
  const c=window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation;
- const cashOrder=/^PAGO (AL RECIBIR|DE RESERVA - EFECTIVO)$/.test(c?.form?.form?.title||'');
+ const cashOrder=/^(?:PAGO (?:AL RECIBIR|DE RESERVA - EFECTIVO)|PAGO RECOJO - EFECTIVO)$/.test(c?.form?.form?.title||'');
  // Distinguish local queued/sending FORM from a real server delivery ACK.
  // Only SENT means the advisor may already have received the FORM.
  const formSending=c?.status==='PREPARED'||c?.status==='SENDING';
@@ -3621,7 +3621,7 @@ function recordVerifiedPaymentOrder(entry){
   return true;
  }
  const allFields=approval.form?.form?.fields;
- const cashOrder=/^PAGO (AL RECIBIR|DE RESERVA - EFECTIVO)$/.test(approval.form?.form?.title||'');
+ const cashOrder=/^(?:PAGO (?:AL RECIBIR|DE RESERVA - EFECTIVO)|PAGO RECOJO - EFECTIVO)$/.test(approval.form?.form?.title||'');
  const fields=Array.isArray(allFields)?allFields.filter(f=>!['Fecha','Paga con','Vuelto'].includes(f.variable)):null;
  // Payment FORM v2 includes the public order code as its first of six fields.
  // Validate the complete certified payload before indexing the local history.
@@ -3708,7 +3708,7 @@ function paymentOutcome(){
  const c=currentEntry?.paymentConfirmation;
  if(!['ACCEPTED','REJECTED'].includes(c?.status))return paymentWaiting();
  const approved=c.status==='ACCEPTED';
- const cashOrder=/^PAGO (AL RECIBIR|DE RESERVA - EFECTIVO)$/.test(c.form?.form?.title||'');
+ const cashOrder=/^(?:PAGO (?:AL RECIBIR|DE RESERVA - EFECTIVO)|PAGO RECOJO - EFECTIVO)$/.test(c.form?.form?.title||'');
  if(approved)recordVerifiedPaymentOrder(currentEntry);
  const scheduled=(c.form?.form?.title||'').startsWith('PAGO DE RESERVA');
  if(approved&&scheduled){
