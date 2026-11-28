@@ -148,7 +148,7 @@
     }catch(_){return []}
   }
   function traceNetwork(action,stage,elapsed=0){
-    if(!['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM'].includes(action.operation))return;
+    if(!['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation))return;
     traceOrder(action.operation+'_'+stage,elapsed);
   }
   // Native diagnostics accept only fixed operation/event enums and numeric
@@ -218,7 +218,7 @@
     try{
       const response=await nativeRequestRaw(action);
       traceNetwork(action,'HTTP_DONE',Date.now()-sentAt);
-      if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM'].includes(action.operation))
+      if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation))
         traceOrder('RESPONSE_HTTP_'+(Number(response?.status)||0));
       if(TRAFFIC_OPS.has(action.operation)&&Number(response?.status)===429){
         blockedUntil=Math.max(blockedUntil,Date.now()+61000);
@@ -923,8 +923,10 @@
        !UUID.test(entry.interactionId)||!entry.paymentExpiresAt||
        Date.parse(entry.paymentExpiresAt)<=Date.now())
       throw Error('Este pedido ya no tiene un plazo activo para enviar comprobantes.');
-    if(entry.receiptUpload?.status==='UPLOADED'&&entry.receiptUpload.imageUrl)
+    if(entry.receiptUpload?.status==='UPLOADED'&&entry.receiptUpload.imageUrl){
+      traceOrder('FORM2_RECEIPT_ALREADY_UPLOADED');
       return entry.receiptUpload;
+    }
     const current=readInteraction();
     if(!current||current.interactionId!==entry.interactionId)
       throw Error('El pedido cambió durante la carga del comprobante.');
@@ -941,11 +943,15 @@
     delete item.definitiveFailure;
     persistInteraction(current);
     let response;
+    const receiptApiAt=Date.now();
+    traceOrder('FORM2_RECEIPT_HTTP_REQUEST');
     try{
       response=await nativeRequest({operation:'INTERACTION_RECEIPT_UPLOAD',
         interactionId:current.interactionId,accessKey:current.idempotencyKey,
         appId:current.body.appId,storeId:current.body.storeId,receiptId:item.receiptId});
+      traceOrder('FORM2_RECEIPT_HTTP_DONE',Date.now()-receiptApiAt);
     }catch(error){
+      traceOrder('FORM2_RECEIPT_HTTP_FAILED',Date.now()-receiptApiAt);
       item.status='UNCERTAIN';persistInteraction(current);throw error;
     }
     const status=Number(response.status);
@@ -964,6 +970,7 @@
         response.data?.error==='Demasiadas solicitudes; vuelve a intentarlo más tarde';
       // Administrator's own limiter rejects this exact 429 before reading or
       // storing image bytes. Only in that case can the same receipt be retried.
+      traceOrder('FORM2_RECEIPT_NOT_CERTIFIED',Date.now()-receiptApiAt);
       item.status=definitelyNotUploaded?'PREPARED':'UNCERTAIN';
       if(!definitelyNotUploaded&&status>=400&&status<500)item.definitiveFailure=true;
       persistInteraction(current);
@@ -977,12 +984,15 @@
     delete item.imagePath;
     persistInteraction(current);
     entry.receiptUpload=item;
+    traceOrder('FORM2_RECEIPT_CERTIFIED',Date.now()-receiptApiAt);
     return item;
   }
   // A second FORM is independent of the store availability approval ticket.
   // Capture the verified outbound history BEFORE POST so the first "Aceptar"
   // cannot ever approve the payment.
   async function preparePaymentConfirmation(entry,form) {
+    const preparingAt=Date.now();
+    traceOrder('FORM2_PREPARE_VALIDATE_START');
     if(!entry||entry.status!=='ACCEPTED'||entry.agentDecision!=='ACCEPTED'||
        !UUID.test(entry.interactionId)||!entry.paymentExpiresAt)
       throw Error('La sede debe aprobar el pedido y habilitar el plazo de pago.');
@@ -1024,11 +1034,16 @@
     if(entry.paymentConfirmation){
       if(entry.paymentConfirmation.form?.form?.title!==form.form.title)
         throw Error('Este pedido ya tiene otra confirmacion de pago iniciada.');
+      traceOrder('FORM2_PREPARE_REUSED',Date.now()-preparingAt);
       return entry.paymentConfirmation;
     }
+    traceOrder('FORM2_PREPARE_VALIDATED',Date.now()-preparingAt);
+    const baselineAt=Date.now();
+    traceOrder('FORM2_BASELINE_GET_START');
     const response=await nativeRequest({operation:'INTERACTION_STATUS',
       interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
       appId:entry.body.appId,storeId:entry.body.storeId});
+    traceOrder('FORM2_BASELINE_GET_DONE',Date.now()-baselineAt);
     if(Number(response.status)!==200)throw responseError(response,'No se pudo verificar el historial previo al pago');
     const data=response.data||{};
     if(data.interactionId!==entry.interactionId||data.storeId!==entry.body.storeId||
@@ -1043,6 +1058,7 @@
     current.paymentConfirmation=confirmation;
     persistInteraction(current);
     entry.paymentConfirmation=confirmation;
+    traceOrder('FORM2_BASELINE_SAVED',Date.now()-preparingAt);
     return confirmation;
   }
   async function sendPaymentConfirmation(entry) {
@@ -1057,7 +1073,10 @@
       throw Error('La confirmacion de pago esta en curso.');
     if(Date.parse(entry.paymentExpiresAt)<=Date.now())
       throw Error('El plazo de pago termino.');
+    const dispatchAt=Date.now();
+    traceOrder('FORM2_DISPATCH_START');
     confirmation.status='SENDING';persistInteraction(entry);
+    traceOrder('FORM2_DISPATCH_PERSISTED',Date.now()-dispatchAt);
     let response;
     const formSendAt=Date.now();
     traceOrder('FORM2_SEND_ATTEMPT');
@@ -1092,9 +1111,11 @@
         'El servidor limitó las consultas; el formulario no se envió. Reintenta cuando se habilite':
         'No se pudo certificar el FORM de pago');
     }
+    traceOrder('FORM2_DELIVERED_ACK',Date.now()-formSendAt);
     confirmation.status='SENT';
     confirmation.messageId=response.data.messageId;
     persistInteraction(entry);
+    traceOrder('FORM2_ACK_SAVED',Date.now()-dispatchAt);
     return confirmation;
   }
   async function pollPaymentConfirmation(entry,{wsWake=false}={}){
