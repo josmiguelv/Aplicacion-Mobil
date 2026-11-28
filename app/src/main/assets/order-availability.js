@@ -118,15 +118,27 @@
       pending.resolve(reply);
     }
   }
-  // Server mobile-interaction routes share ONE counter across GET and POST
-  // (10 requests / 60s when evaluating POST). Protect the last three slots
-  // for receipt upload, fresh history baseline and payment FORM.
-  // Track only counts/times: never store names, orders, IPs or credentials.
+  // Conservative shared 60s window: server-side POST throttling can count
+  // prior GETs as well. Separate priorities, NOT independent quotas.
+  // Reserve space for CREATE, both FORMs and payment while restricting
+  // background reads/registrations. Never store customer data or credentials.
   const TRAFFIC_KEY='b3-mobile-interaction-traffic-v1';
   const TRAFFIC_OPS=new Set(['AGENT_AVAILABILITY','INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_CHAT_TEXT',
     'INTERACTION_STATUS','INTERACTION_CANCEL','INTERACTION_COMMUNICATION_CLOSE','INTERACTION_DEVICE','INTERACTION_PAYMENT',
     'INTERACTION_PAYMENT_STATUS','INTERACTION_RECEIPT_UPLOAD','INTERACTION_PAYMENT_FORM']);
   let blockedUntil=0;
+  const CRITICAL_TRAFFIC_OPS=new Set(['INTERACTION_CREATE','INTERACTION_MESSAGE',
+    'INTERACTION_PAYMENT_FORM','INTERACTION_PAYMENT','INTERACTION_RECEIPT_UPLOAD',
+    'INTERACTION_CANCEL','INTERACTION_COMMUNICATION_CLOSE']);
+  function trafficAllowance(action){
+    // WebSocket events must be able to promote a queued, authenticated read;
+    // unlike background polling, the notification is relevant to a reply.
+    if(action.operation==='INTERACTION_STATUS')return action.wsWake===true?8:6;
+    if(CRITICAL_TRAFFIC_OPS.has(action.operation))return 10;
+    // Push registration, availability checks and noncritical requests cannot
+    // exhaust the shared window ahead of customer-facing FORM operations.
+    return 7;
+  }
   function recentInteractionCalls(now=Date.now()){
     try{
       const rows=JSON.parse(root.localStorage.getItem(TRAFFIC_KEY)||'[]');
@@ -140,20 +152,13 @@
   async function waitForTrafficBudget(action){
     if(!TRAFFIC_OPS.has(action.operation))return;
     const statusRead=action.operation==='INTERACTION_STATUS';
-    // The Administrator uses a 60/min GET threshold and a 10/min POST
-    // threshold (shared per IP). Its GET limit is NOT the seven-request
-    // Android-only gate that previously delayed an already received acceptance.
-    // WSS is primary; normal GET fallback is sparse, so retain a generous
-    // but bounded safety ceiling for GET and reserve the tighter gate for POST.
-    // An actual HTTP 429 still activates the existing server-cooldown logic.
-    // The initial FORM is the business-critical second POST immediately after
-    // CREATE. Keep its last local slot available instead of queueing it behind
-    // unrelated status reads or deferred device registrations. Server 429 still
-    // applies and is handled by the existing backoff/idempotency policy.
-    const allowance=statusRead?40:action.operation==='INTERACTION_MESSAGE'?10:9;
     const budgetStart=Date.now();
+    let lastBlockedUntil=0,lastAllowance=-1;
     traceNetwork(action,'BUDGET_ENTER');
     while(true){
+      // The in-flight request may be promoted by a WebSocket hint; recompute
+      // priority on each attempt instead of freezing it at queue entry.
+      const allowance=trafficAllowance(action);
       const now=Date.now(),rows=recentInteractionCalls(now);
       const next=Math.max(blockedUntil,rows.length>=allowance?rows[0]+61000:now);
       if(next<=now){
@@ -161,8 +166,14 @@
         traceNetwork(action,'BUDGET_EXIT',Date.now()-budgetStart);
         return;
       }
-      traceNetwork(action,'BUDGET_BLOCKED',next-now);
-      await new Promise(resolve=>root.setTimeout(resolve,Math.min(60000,Math.max(20,next-now))));
+      if(next!==lastBlockedUntil||allowance!==lastAllowance){
+        traceNetwork(action,'BUDGET_BLOCKED',next-now);
+        lastBlockedUntil=next;lastAllowance=allowance;
+      }
+      // Periodic wake permits a waiting GET to adopt WebSocket priority,
+      // without creating another GET or bypassing a real HTTP 429 cooldown.
+      await new Promise(resolve=>root.setTimeout(resolve,
+        Math.min(statusRead?500:60000,Math.max(20,next-now))));
       // Never send payment after the local clock expires while rate-limited.
       if(['INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation)){
         const current=readInteraction();
@@ -720,14 +731,24 @@
   const statusReadsInFlight=new Map();
   function sharedInteractionStatus(entry,{wsWake=false}={}){
     const identity=entry.interactionId+':'+entry.idempotencyKey;
-    if(statusReadsInFlight.has(identity))return statusReadsInFlight.get(identity);
-    const task=nativeRequest({operation:'INTERACTION_STATUS',
+    const pending=statusReadsInFlight.get(identity);
+    if(pending){
+      // Promote the same queued GET instead of waiting behind a stale
+      // background read or issuing a duplicate request on a WebSocket hint.
+      if(wsWake&&pending.action.wsWake!==true){
+        pending.action.wsWake=true;
+        traceOrder('STATUS_PRIORITY_PROMOTED');
+      }
+      return pending.promise;
+    }
+    const action={operation:'INTERACTION_STATUS',
       interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
-      appId:entry.body.appId,storeId:entry.body.storeId,...(wsWake?{wsWake:true}:{})});
+      appId:entry.body.appId,storeId:entry.body.storeId,...(wsWake?{wsWake:true}:{})};
+    const task=nativeRequest(action);
     const shared=task.finally(()=>{
-      if(statusReadsInFlight.get(identity)===shared)statusReadsInFlight.delete(identity);
+      if(statusReadsInFlight.get(identity)?.promise===shared)statusReadsInFlight.delete(identity);
     });
-    statusReadsInFlight.set(identity,shared);
+    statusReadsInFlight.set(identity,{action,promise:shared});
     return shared;
   }
   async function pollInteraction(entry,{wsWake=false,verifiedStatus=null}={}){
@@ -1045,7 +1066,7 @@
     persistInteraction(entry);
     return confirmation;
   }
-  async function pollPaymentConfirmation(entry){
+  async function pollPaymentConfirmation(entry,{wsWake=false}={}){
     const confirmation=entry?.paymentConfirmation;
     if(!confirmation||!['SENT','ACCEPTED','REJECTED'].includes(confirmation.status))
       return {decision:null,status:confirmation?.status||'NOT_SENT'};
@@ -1053,7 +1074,7 @@
       return {decision:confirmation.status,status:confirmation.status};
     // Payment and order approval are replies in the SAME authenticated chat.
     // Reuse concurrent reads without reusing any previous FORM acceptance.
-    const response=await sharedInteractionStatus(entry);
+    const response=await sharedInteractionStatus(entry,{wsWake});
     if(Number(response.status)!==200)throw responseError(response,'No se pudo consultar la validacion de pago');
     const data=response.data||{};
     if(data.interactionId!==entry.interactionId||data.storeId!==entry.body.storeId||
