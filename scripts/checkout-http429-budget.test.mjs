@@ -280,10 +280,10 @@ test('previous-order polling pauses during checkout, but manual My Orders refres
  assert.match(app,/async function refreshLiveTracking\(\{manual=false\}=\{\}\)/)
  assert.match(app,/api\.readTrackingMessages\(entry,\{background\}\)/)
  assert.match(app,/refreshLiveTracking\(\{manual:true\}\)/)
- assert.match(src,/async function readTrackingMessages\(entry,\{background=false\}=\{\}\)/)
+ assert.match(src,/async function readTrackingMessages\(entry,\{background=false,wsWake=false\}=\{\}\)/)
  assert.match(src,/background:item\.reason==='ORDER_DELIVERED'/)
- assert.match(src,/let pendingFormPosts=0/)
- assert.match(src,/if\(commercialPost\)pendingFormPosts--/)
+ assert.match(src,/let pendingInteractivePosts=0/)
+ assert.match(src,/if\(commercialPost\)pendingInteractivePosts--/)
 })
 
 test('payment waiting screen distinguishes queued/sending FORM from server ACK',()=>{
@@ -328,4 +328,57 @@ test('cancellation stays high priority while only historical delivery closure is
  assert.match(src,/background:item\.reason==='ORDER_DELIVERED'/)
  assert.match(src,/async function closeCommunication\(entry,\{reason\}=\{\}\)/)
  assert.match(src,/nativeRequest\(\{operation:'INTERACTION_COMMUNICATION_CLOSE'/)
+})
+
+test('Yape and Plin receipt must preserve Administrator-signed URL capability',()=>{
+ const imageId='2e21b25f-3412-4c78-83b1-8956cff34730'
+ const signedUrl='https://example.com/api/v1/mobile/payment-receipts/images/'+imageId+'?s='+'a'.repeat(64)
+ const exact=/^https:\/\/[^\s<>"']+\/api\/v1\/mobile\/payment-receipts\/images\/[0-9a-f-]{36}\?s=[0-9a-f]{64}$/i
+ assert.ok(exact.test(signedUrl),'signed URLs are accepted')
+ assert.ok(!exact.test(signedUrl.split('?')[0]),'unsigned URLs are refused')
+ assert.ok(!exact.test(signedUrl+'&x=1'),'extra parameters are refused')
+ assert.ok(src.includes("keys.length!==1||keys[0]!=='s'"))
+ assert.ok(src.includes("signed.get('s')"))
+ assert.ok(app.includes('payment-receipts\\/images\\/[0-9a-f-]{36}\\?s=[0-9a-f]{64}'))
+ assert.ok(java.includes('String.valueOf(image.getRawQuery()).matches("s=[0-9a-fA-F]{64}")'))
+ assert.ok(java.includes('/payment-receipts/images/'))
+})
+
+test('chat sends have commercial priority and no redundant GET before POST',async()=>{
+ const area=app.slice(app.indexOf('async function sendChatTextFromOverlay(){'),
+  app.indexOf('function chatTranscript(){'))
+ assert.ok(!app.includes('async function verifyChatStillOpen('))
+ assert.ok(!area.includes('verifyChatStillOpen('))
+ assert.ok(area.includes('sendCustomerChatText(latest,text,key)'))
+ assert.ok(area.includes('b3ChatSending.set(id,{text,at:Date.now()})'))
+ assert.ok(area.includes('b3ChatSending.delete(id)'))
+ assert.ok(area.includes("b3FlowTrace('CHAT_SEND_ACK'"))
+ const h=harness()
+ for(let i=0;i<7;i++)await h.wait(status)
+ const now=h.now()
+ await h.wait({operation:'INTERACTION_CHAT_TEXT'})
+ assert.equal(h.now(),now)
+ assert.equal(h.allowance({operation:'INTERACTION_CHAT_TEXT'}),10)
+})
+
+test('chat receives WebSocket updates promptly with bounded fallback',()=>{
+ assert.ok(app.includes('fetchOrderChatMessages(id,{wsWake:true})'))
+ assert.ok(app.includes('fetchOrderChatMessages(active.interactionId,{background:true})'))
+ assert.ok(app.includes('},12000);'))
+ assert.ok(app.includes('return api.readTrackingMessages(entry,{background,wsWake});'))
+ assert.ok(src.includes('sharedInteractionStatus(entry,{background,wsWake})'))
+ assert.ok(!app.includes('const b3ChatReadPromises=new Map()'))
+ assert.ok(java.includes('B3ChatAudit'))
+ assert.ok(java.includes('"INTERACTION_CHAT_TEXT".equals(operation)'))
+})
+
+test('checkout pickup availability separates loading and verified store groups',()=>{
+ const section=app.slice(app.indexOf('function locations(){'),app.indexOf('function localDetail(){'))
+ assert.ok(section.includes('Se están consultando las sedes disponibles'))
+ assert.ok(section.includes('Estas son nuestras sedes disponibles'))
+ assert.ok(section.includes('Sedes no disponibles'))
+ assert.ok(section.includes('data-pickup-refresh'))
+ assert.ok(app.includes("pickupAgentCheckState='loading'"))
+ assert.ok(app.includes("pickupAgentCheckState='ready'"))
+ assert.ok(app.includes("pickupAgentCheckState='error'"))
 })
