@@ -459,6 +459,20 @@ public class MainActivity extends Activity {
             android.util.Log.i("B3OrderTrace","t="+android.os.SystemClock.elapsedRealtime()+
                 " stage="+stage+" elapsedMs="+elapsedMs);
         }
+        // Explicit finite enums: only operation, wait category, request count
+        // and timing. Never emit customer/order identifiers or HTTP bodies.
+        @JavascriptInterface public void orderTrafficDiagnostic(String operation,String stage,int used,long metricMs){
+            if(operation==null||!operation.matches(
+                "AGENT_AVAILABILITY|INTERACTION_CREATE|INTERACTION_MESSAGE|INTERACTION_CHAT_TEXT|"+
+                "INTERACTION_STATUS|INTERACTION_CANCEL|INTERACTION_COMMUNICATION_CLOSE|"+
+                "INTERACTION_DEVICE|INTERACTION_PAYMENT|INTERACTION_PAYMENT_STATUS|"+
+                "INTERACTION_RECEIPT_UPLOAD|INTERACTION_PAYMENT_FORM")||
+               stage==null||!stage.matches(
+                "ADMITTED|WAIT_SERVER429|WAIT_SHARED|WAIT_RESERVED|HTTP_429|PAYMENT_EXPIRED")||
+               used<0||used>20||metricMs<0||metricMs>300000)return;
+            android.util.Log.i("B3TrafficAudit","t="+android.os.SystemClock.elapsedRealtime()+
+                " operation="+operation+" stage="+stage+" used="+used+" metricMs="+metricMs);
+        }
         @JavascriptInterface public void subscribeOrderEvents(String json){configureOrderSocket(json);}
         @JavascriptInterface public void unsubscribeOrderEvents(){runOnUiThread(()->{stopOrderSocket();orderWsInteraction="";orderWsKey="";});}
         @JavascriptInterface public void signInWithGoogle() {
