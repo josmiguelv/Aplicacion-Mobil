@@ -143,7 +143,8 @@
     // Critical order/payment decisions must never wait behind the former
     // six-status reservation. GET responses are authorized by the server,
     // and the server applies its own GET 60/min IP limiter.
-    if(action.operation==='INTERACTION_STATUS')return action.wsWake===true?36:30;
+    if(action.operation==='INTERACTION_STATUS')
+      return action.background===true?4:(action.wsWake===true?36:30);
     if(action.background===true)return 7;
     if(CRITICAL_TRAFFIC_OPS.has(action.operation))return 10;
     // Keep noncritical device/availability calls sparse.
@@ -178,7 +179,7 @@
       // Passive tasks must never take the last available slot ahead of a
       // FORM already waiting. Explicit cancel/close isn't marked background.
       if(pendingFormPosts>0&&(action.background===true||
-         action.operation==='INTERACTION_DEVICE')){
+         action.operation==='INTERACTION_DEVICE'||action.operation==='AGENT_AVAILABILITY')){
         if(!priorityBlocked){
           traceTraffic(action,'WAIT_FORM_PRIORITY',recentInteractionCalls().length,0);
           priorityBlocked=true;
@@ -782,7 +783,7 @@
   // while looking for the same acceptance. Share only concurrent, authenticated
   // reads of the exact interaction; later requests still fetch fresh state.
   const statusReadsInFlight=new Map();
-  function sharedInteractionStatus(entry,{wsWake=false}={}){
+  function sharedInteractionStatus(entry,{wsWake=false,background=false}={}){
     const identity=entry.interactionId+':'+entry.idempotencyKey;
     const pending=statusReadsInFlight.get(identity);
     if(pending){
@@ -796,7 +797,8 @@
     }
     const action={operation:'INTERACTION_STATUS',
       interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
-      appId:entry.body.appId,storeId:entry.body.storeId,...(wsWake?{wsWake:true}:{})};
+      appId:entry.body.appId,storeId:entry.body.storeId,...(wsWake?{wsWake:true}:{}),
+      ...(background?{background:true}:{})};
     const task=nativeRequest(action);
     const shared=task.finally(()=>{
       if(statusReadsInFlight.get(identity)?.promise===shared)statusReadsInFlight.delete(identity);
@@ -920,10 +922,10 @@
   }
   // Read-only verified OUTBOUND conversation messages for delivery follow-up.
   // This does not reinterpret the first order approval or mutate the payment.
-  async function readTrackingMessages(entry){
+  async function readTrackingMessages(entry,{background=false}={}){
     if(!entry||!UUID.test(entry.interactionId)||!UUID.test(entry.idempotencyKey))
       throw Error('No existe una interacción para seguir el pedido.');
-    const response=await sharedInteractionStatus(entry);
+    const response=await sharedInteractionStatus(entry,{background});
     if(Number(response.status)!==200)
       throw responseError(response,'No se pudo actualizar el seguimiento del pedido');
     const data=response.data||{};
