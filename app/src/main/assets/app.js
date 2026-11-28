@@ -878,6 +878,13 @@ function interactionMatchesCart(entry,address,district){
 // only a hint: the existing authenticated HTTP status endpoint remains authoritative.
 // Do not open a socket or send credentials until Admin publishes its WSS contract.
 let b3OrderEventWakeQueued=false;
+let b3WsWakeAt=0;
+let b3WsLastCheckAt=0;
+window.addEventListener('b3-order-ws-health',event=>{
+ const state=event?.detail?.state;
+ if(['OPEN','CLOSED','FAILED','REJECTED'].includes(state))
+  console.info('[B3 WSS]',state,Number(event.detail.httpStatus)||0);
+});
 const b3ChatEventTimers=new Map();
 window.addEventListener('b3-order-status-event',event=>{
  const payload=event?.detail;
@@ -897,17 +904,21 @@ window.addEventListener('b3-order-status-event',event=>{
  const entry=window.B3OrderAvailability?.readInteraction?.();
  if(!entry?.interactionId||payload.interactionId!==entry.interactionId||
     !['PENDING','ACCEPTED'].includes(entry.status)||
-    entry.agentDecision==='ACCEPTED'||entry.agentDecision==='REJECTED'||
-    b3OrderEventWakeQueued)return;
+    entry.agentDecision==='ACCEPTED'||entry.agentDecision==='REJECTED')return;
+ if(agentDecisionPolling){b3OrderEventWakeQueued=true;return}
+ if(b3OrderEventWakeQueued)return;
  b3OrderEventWakeQueued=true;
+ b3WsWakeAt=performance.now();
  setTimeout(()=>{
   b3OrderEventWakeQueued=false;
   const current=window.B3OrderAvailability?.readInteraction?.();
   if(current?.interactionId!==payload.interactionId||
      current.agentDecision==='ACCEPTED'||current.agentDecision==='REJECTED')return;
   if(agentDecisionPolling){b3OrderEventWakeQueued=true;return}
+  if(performance.now()-b3WsLastCheckAt<1200)return;
+  b3WsLastCheckAt=performance.now();
   stopAgentDecisionPoll();
-  void pollAgentDecision();
+  void pollAgentDecision(true);
  },150);
 });
 let b3OrderSocketSubscription='';
@@ -1093,7 +1104,7 @@ function revealVerifiedResponse(entry,kind,decision){
   screen('availability');
  }
 }
-async function pollAgentDecision(){
+async function pollAgentDecision(wsWake=false){
  const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
  if(agentDecisionPolling||checkoutCancelInFlight||
     !['PENDING','ACCEPTED','SUBMITTING'].includes(entry?.status)||
@@ -1147,8 +1158,14 @@ async function pollAgentDecision(){
   }
   const pollStarted=performance.now();
   let result;
-  try{result=await api.pollInteraction(entry)}
-  finally{b3OrderTiming('agent_status',pollStarted)}
+  try{result=await api.pollInteraction(entry,{wsWake})}
+  finally{
+   b3OrderTiming(wsWake?'agent_status_wss':'agent_status_poll',pollStarted);
+   if(wsWake&&b3WsWakeAt){
+    b3OrderTiming('wss_notification_to_status',b3WsWakeAt);
+    b3WsWakeAt=0;
+   }
+  }
   // A previous order must never update the screen of a new checkout.
   if(checkoutCancelInFlight||api.readInteraction?.()?.interactionId!==entry.interactionId)return;
   const store=shops.find(x=>x.id===entry.body.storeId);
@@ -1261,8 +1278,12 @@ async function pollAgentDecision(){
   syncOrderSocket(current);
   if(b3OrderEventWakeQueued){
    b3OrderEventWakeQueued=false;
-   if(current?.interactionId&&['PENDING','ACCEPTED'].includes(current.status)){
-    scheduleAgentDecisionPoll(100);
+   if(current?.interactionId&&['PENDING','ACCEPTED'].includes(current.status)&&
+      current.agentDecision!=='ACCEPTED'&&current.agentDecision!=='REJECTED'){
+    stopAgentDecisionPoll();
+    b3WsLastCheckAt=performance.now();
+    // WSS hint received while HTTP GET was in flight: one prompt follow-up.
+    setTimeout(()=>{if(!agentDecisionPolling)void pollAgentDecision(true)},150);
     return;
    }
   }
