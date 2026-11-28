@@ -16,11 +16,15 @@ const block=src.slice(start,end)
 const sharedCode=src.slice(sharedStart,sharedEnd)
 
 function harness({manualTimers=false,responder=async()=>({status:200,data:{}})}={}){
- const saved=new Map(),traces=[],calls=[],timers=[]
+ const saved=new Map(),traces=[],traffic=[],calls=[],timers=[]
  let clock=1000000
  class FakeDate extends Date {static now(){return clock}}
  const window={
-  AndroidBridge:{orderAvailabilityRequest(){}},
+  AndroidBridge:{
+   orderAvailabilityRequest(){},
+   orderTrafficDiagnostic:(operation,stage,used,metricMs)=>
+    traffic.push({operation,stage,used,metricMs})
+  },
   localStorage:{
    getItem:k=>saved.get(k)??null,
    setItem:(k,v)=>saved.set(k,String(v))
@@ -38,6 +42,9 @@ function harness({manualTimers=false,responder=async()=>({status:200,data:{}})}=
   nativeRequestRaw:async(action)=>{calls.push(action.operation);return responder(action)},
  }
  vm.runInNewContext(block+'\nthis.wait=waitForTrafficBudget;this.request=nativeRequest;this.calls=recentInteractionCalls;this.allowance=trafficAllowance;',ctx)
+ // The shared-status implementation is evaluated in another isolated VM:
+ // provide the already compiled nativeRequest explicitly, not a global.
+ ctx.nativeRequest=ctx.request
  vm.runInNewContext(sharedCode+'\nthis.sharedStatus=sharedInteractionStatus;',ctx)
  const advance=async(ms)=>{
   clock+=ms
@@ -47,7 +54,7 @@ function harness({manualTimers=false,responder=async()=>({status:200,data:{}})}=
  }
  return {wait:ctx.wait,request:ctx.request,requests:calls,readCalls:ctx.calls,
   sharedStatus:ctx.sharedStatus,allowance:ctx.allowance,
-  traces,now:()=>clock,advance,queue:timers}
+  traces,traffic,now:()=>clock,advance,queue:timers}
 }
 const status={operation:'INTERACTION_STATUS'}
 const important=['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_RECEIPT_UPLOAD','INTERACTION_PAYMENT_FORM']
@@ -129,4 +136,39 @@ test('idempotency and FORM HTTP 429 uncertainty guards remain intact',()=>{
  assert.match(form,/idempotencyKey:confirmation\.messageKey/)
  assert.match(src,/if\(formPostsInFlight\.get\(interactionId\)===task\)/)
  assert.match(java,/android\.util\.Log\.i\("B3HttpAudit","operation="\+operation/)
+})
+
+test('diagnostic audit reports reserved, shared and 429 waits with safe numeric context',async()=>{
+ const h=harness()
+ for(let i=0;i<6;i++)await h.wait(status)
+ assert.equal(h.traffic.filter(x=>x.operation==='INTERACTION_STATUS'&&x.stage==='ADMITTED').length,6)
+ await h.wait(status)
+ assert.ok(h.traffic.some(x=>x.operation==='INTERACTION_STATUS'&&x.stage==='WAIT_RESERVED'&&x.used===6))
+ for(let i=0;i<9;i++)await h.wait({operation:'INTERACTION_CREATE'})
+ const before=h.now()
+ await h.wait({operation:'INTERACTION_MESSAGE'})
+ assert.ok(h.traffic.some(x=>x.operation==='INTERACTION_MESSAGE'&&x.stage==='WAIT_SHARED'&&x.used===10))
+ assert.ok(h.now()-before>=61000)
+ assert.ok(h.traffic.every(x=>['operation','stage','used','metricMs'].every(k=>Object.hasOwn(x,k))))
+ const limited=harness({responder:async()=>({status:429,data:{}})})
+ await limited.request({operation:'INTERACTION_MESSAGE'})
+ assert.ok(limited.traffic.some(x=>x.stage==='HTTP_429'&&x.metricMs===61000))
+ const start=limited.now()
+ await limited.wait({operation:'INTERACTION_MESSAGE'})
+ assert.ok(limited.traffic.some(x=>x.stage==='WAIT_SERVER429'))
+ assert.ok(limited.now()-start>=61000)
+})
+
+test('both FORM phases and payment WSS verification are logged without personal data',()=>{
+ assert.match(src,/traceOrder\('FORM1_SEND_ATTEMPT'\)/)
+ assert.match(src,/traceOrder\('FORM1_SEND_TO_ACK',Date\.now\(\)-formSendAt\)/)
+ assert.match(src,/traceOrder\('FORM2_SEND_ATTEMPT'\)/)
+ assert.match(src,/traceOrder\('FORM2_SEND_TO_ACK',Date\.now\(\)-formSendAt\)/)
+ assert.match(src,/root\.AndroidBridge\?\.orderTrafficDiagnostic\?\.\(action\.operation,event,/)
+ assert.match(java,/@JavascriptInterface public void orderTrafficDiagnostic\(String operation,String stage,int used,long metricMs\)/)
+ assert.match(java,/android\.util\.Log\.i\("B3TrafficAudit","t="/)
+ assert.match(java,/stage==null\|\|!stage\.matches\(/)
+ assert.match(app,/b3FlowTrace\(wsWake\?'PAYMENT_VERIFY_WSS_START':'PAYMENT_VERIFY_FALLBACK_START'\)/)
+ assert.match(app,/b3FlowTrace\('PAYMENT_VERIFY_STILL_PENDING'/)
+ assert.match(app,/b3FlowTrace\('PAYMENT_WSS_HINT_REPLAY'\)/)
 })
