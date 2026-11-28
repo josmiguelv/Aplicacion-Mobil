@@ -955,6 +955,7 @@ function stopAgentDecisionPoll(){
 // GET de estado separado del reintento POST del FORM. Los cooldowns del
 // FORM se conservan en order-availability.js y nunca bloquean este GET.
 let firstStatusCheckInteractionId=null;
+const b3InitialApprovalReads=new Map();
 function agentStatusPollDelay(delay=6000,entry=null){
  // Accepted products need only local quote completion, not another status GET.
  if(entry?.agentDecision==='ACCEPTED'&&entry.messageDelivered===true)return 100;
@@ -964,7 +965,16 @@ function agentStatusPollDelay(delay=6000,entry=null){
     entry.agentDecision!=='ACCEPTED'&&entry.status==='PENDING'&&
     firstStatusCheckInteractionId!==entry.interactionId){
   firstStatusCheckInteractionId=entry.interactionId;
+  b3InitialApprovalReads.set(entry.interactionId,1);
   return 1200;
+ }
+ // One additional prompt read after the first check, then fall back to
+ // the conservative interval. The existing traffic gate remains authoritative.
+ if(entry?.interactionId&&entry.messageDelivered===true&&
+    entry.agentDecision!=='ACCEPTED'&&entry.agentDecision!=='REJECTED'&&
+    entry.status==='PENDING'&&b3InitialApprovalReads.get(entry.interactionId)===1){
+  b3InitialApprovalReads.set(entry.interactionId,2);
+  return 4500;
  }
  return Math.max(10500,Number.isFinite(delay)?delay:10500);
 }
@@ -1104,7 +1114,7 @@ function revealVerifiedResponse(entry,kind,decision){
   screen('availability');
  }
 }
-async function pollAgentDecision(wsWake=false){
+async function pollAgentDecision(wsWake=false,verifiedStatus=null){
  const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
  if(agentDecisionPolling||checkoutCancelInFlight||
     !['PENDING','ACCEPTED','SUBMITTING'].includes(entry?.status)||
@@ -1158,7 +1168,7 @@ async function pollAgentDecision(wsWake=false){
   }
   const pollStarted=performance.now();
   let result;
-  try{result=await api.pollInteraction(entry,{wsWake})}
+  try{result=await api.pollInteraction(entry,{wsWake,verifiedStatus})}
   finally{
    b3OrderTiming(wsWake?'agent_status_wss':'agent_status_poll',pollStarted);
    if(wsWake&&b3WsWakeAt){
@@ -3775,6 +3785,19 @@ async function fetchOrderChatMessages(id){
   const result=await readVerifiedChatState(entry);
   if(result.available===true)b3ChatReceived.set(id,result.messages);
   observeChatConversationState(id,result.conversationState);
+  // The chat has already received the authenticated status response used by
+  // normal approval polling. Reuse it rather than waiting for a second GET.
+  const current=api.readInteraction?.();
+  if(result.available===true&&result.verifiedStatus&&
+     current?.interactionId===id&&['PENDING','ACCEPTED'].includes(current.status)&&
+     current.agentDecision!=='ACCEPTED'&&current.agentDecision!=='REJECTED'&&
+     !agentDecisionPolling&&Array.isArray(result.messages)&&
+     result.messages.some(m=>['aceptar','acepto','aceptado','aceptada','rechazar','rechazado','rechazada'].includes(
+      String(m.text||'').trim().toLocaleLowerCase('es-PE').replace(/[.!]+$/,'').trim()))){
+   stopAgentDecisionPoll();
+   b3OrderTiming('approval_from_chat_history',performance.now());
+   void pollAgentDecision(false,result.verifiedStatus);
+  }
  }catch(error){console.warn('[B3 chat] Read failed',error?.message||'UNAVAILABLE')}
  finally{
   b3ChatStatusInFlight.delete(id);
