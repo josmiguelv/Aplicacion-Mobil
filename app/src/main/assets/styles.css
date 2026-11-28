@@ -1129,3 +1129,7 @@ html,body,#app{min-width:0;width:100%;overflow-x:clip}
 .pickup-actions .primary[disabled]{opacity:.66;cursor:wait}
 .pickup-actions .primary .b3-pickup-spinner{border-color:#ffffff80;border-top-color:#fff;width:15px;height:15px;margin-right:5px}
 @media(prefers-reduced-motion:reduce){.b3-pickup-spinner{animation:none;border-top-color:#d60012}}
+
+/* Chat delivery acknowledgement is separate from optimistic pending text. */
+.b3-chat-line.b3-chat-pending{opacity:.68;border:1px dashed #d9a2a6}
+.b3-chat-line.b3-chat-pending .b3-chat-author{color:#9f2434}
