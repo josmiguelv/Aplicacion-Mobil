@@ -3238,12 +3238,34 @@ function pickupScheduledLocations(){
 }
 function choice(){return `<div class="page">${heading('Cómo recibir tu pedido','app')}<p class="sub">Puedes modificar esta selección antes de pagar.</p><div class="choice-list">${[['delivery','bike','Pollo Delivery','Te lo llevamos'],['pickup','store','Pide y Retira','Elige dónde recoger']].map(([m,icon,title,desc])=>`<button data-mode="${m}">${ic(icon,34)}<div><b>${title}</b><span>${desc}</span></div>${ic('chev')}</button>`).join('')}</div></div>`}
 function locations(){
- const list=availableStores('pickup');
+ // Include only real stores published by the Administrator, including those
+ // disabled for pickup, so each can be shown in its truthful availability group.
+ const list=shops.filter(s=>s&&typeof s.id==='string');
  const ordered=st.coords?[...list].sort((a,b)=>{
   const da=straightDistanceKm(a),db=straightDistanceKm(b);
   if(!da&&!db)return 0;if(!da)return 1;if(!db)return -1;
   return Number.parseFloat(da)-Number.parseFloat(db);
  }):list;
+ const loading=pickupAgentCheckState==='idle'||pickupAgentCheckState==='loading';
+ const ready=pickupAgentCheckState==='ready';
+ const available=ready?ordered.filter(eligibleForPickup):[];
+ const unavailable=ready?ordered.filter(s=>!eligibleForPickup(s)):[];
+ const card=s=>{
+  const canSelect=eligibleForPickup(s);
+  const selecting=checkoutRefreshPending&&pickupSelectingStoreId===String(s.id);
+  const notConfirmed=pickupAgentCheckFailed.has(String(s.id));
+  return `<div class="pickup-location ${canSelect?'':'unavailable'}">
+    <div class="pickup-location-title"><b>${esc(s.name)}</b>${storeStatusHtml(s)}</div>
+    ${s.address?`<p class="pickup-address">${ic('pin',17)} ${esc(s.address)}</p>`:''}
+    ${straightDistanceKm(s)?`<p class="pickup-distance">${ic('map',16)} ${esc(straightDistanceKm(s))}</p>`:''}
+    ${notConfirmed?'<p class="pickup-unavailable-note">No se pudo confirmar la atención de esta sede. Puedes reintentar la consulta.</p>':''}
+    ${pickupPaymentWarning(s)}
+    <div class="pickup-actions">
+     ${(s.address||s.addr)?`<button type="button" class="outline" data-openmaps="${esc('https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(s.address||s.addr))}">${ic('map',17)} Cómo llegar</button>`:''}
+     ${canSelect?`<button type="button" class="primary" data-pickstore="${esc(s.id)}" ${checkoutRefreshPending?'disabled':''}>${selecting?'<span class="b3-pickup-spinner" aria-hidden="true"></span> Consultando...':'Elegir local'}</button>`:''}
+    </div>
+   </div>`;
+ };
  return `<div class="page pickup-page">${heading('Pide y Retira','choice')}
  <p class="sub">Selecciona el local donde recogerás tu pedido.</p>
  ${checkoutReviewNote?`<div class="notice" role="alert">${esc(checkoutReviewNote)}</div>`:''}
@@ -3252,18 +3274,21 @@ function locations(){
   <p>Programa tu recojo según los horarios y la disponibilidad de reservas de la sede.</p>
   <button type="button" class="primary full" data-schedule-choice="reservation">Programar mi recojo</button>
  </section>
- <div class="locations pickup-list">
-  ${ordered.length?ordered.map(s=>`<div class="pickup-location ${eligibleForPickup(s)?'':'unavailable'}">
-     <div class="pickup-location-title"><b>${esc(s.name)}</b>${storeStatusHtml(s)}</div>
-     ${s.address?`<p class="pickup-address">${ic('pin',17)} ${esc(s.address)}</p>`:''}
-     ${straightDistanceKm(s)?`<p class="pickup-distance">${ic('map',16)} ${esc(straightDistanceKm(s))}</p>`:''}
-     ${pickupPaymentWarning(s)}
-     <div class="pickup-actions">
-      ${(s.address||s.addr)?`<button type="button" class="outline" data-openmaps="${esc('https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(s.address||s.addr))}">${ic('map',17)} Cómo llegar</button>`:''}
-      ${eligibleForPickup(s)?`<button class="primary" data-pickstore="${esc(s.id)}" ${checkoutRefreshPending?'disabled':''}>${checkoutRefreshPending?'Verificando...':'Elegir local'}</button>` :''}
-     </div>
-   </div>`).join(''):'<div class="notice">No hay locales publicados por la administración. Consulta más adelante.</div>'}
- </div></div>`;
+ ${checkoutRefreshPending?`<div class="b3-pickup-availability-banner" role="status" aria-live="polite"><span class="b3-pickup-spinner" aria-hidden="true"></span><span>Verificando si la sede puede atender tu pedido…</span></div>`:''}
+ ${loading?`<div class="b3-pickup-availability-banner" role="status" aria-live="polite"><span class="b3-pickup-spinner" aria-hidden="true"></span><span>Se están consultando las sedes disponibles… Espere, por favor.</span></div>`:
+ pickupAgentCheckState==='error'?`<div class="notice" role="alert">${esc(pickupAgentCheckError||'No pudimos consultar la disponibilidad de las sedes.')}</div><button type="button" class="outline full" data-pickup-refresh="1">Reintentar consulta</button>`:
+ `<section class="b3-pickup-store-section" aria-label="Sedes disponibles">
+  <h2>Estas son nuestras sedes disponibles</h2>
+  <div class="locations pickup-list">${available.length?available.map(card).join(''):'<p class="b3-pickup-empty">Por ahora no hay sedes con disponibilidad confirmada para recojo inmediato.</p>'}</div>
+ </section>
+ <section class="b3-pickup-store-section b3-pickup-unavailable-group" aria-label="Sedes no disponibles">
+  <h2>Sedes no disponibles</h2>
+  <div class="locations pickup-list">${unavailable.length?unavailable.map(card).join(''):'<p class="b3-pickup-empty">No hay otras sedes no disponibles en la publicación actual.</p>'}</div>
+ </section>
+ ${pickupAgentCheckFailed.size?'<p class="b3-pickup-unavailable-note">Algunas sedes no pudieron verificarse y no se consideran disponibles hasta recibir respuesta de la API.</p>':''}
+ ${!list.length?'<p class="b3-pickup-empty">No hay sedes publicadas por la administración.</p>':''}
+ <button type="button" class="outline full b3-pickup-refresh" data-pickup-refresh="1" ${checkoutRefreshPending?'disabled':''}>Actualizar disponibilidad</button>`}
+ </div>`;
 }
 function localDetail(){
  const s=shops.find(x=>x.id===st.store);
