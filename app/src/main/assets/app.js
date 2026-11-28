@@ -879,7 +879,7 @@ function interactionMatchesCart(entry,address,district){
 // Do not open a socket or send credentials until Admin publishes its WSS contract.
 let b3OrderEventWakeQueued=false;
 let b3WsWakeAt=0;
-let b3WsLastCheckAt=0;
+let b3WsLastCheckAt=Number.NEGATIVE_INFINITY;
 let b3WsConnectionState='UNKNOWN';
 let b3PendingVerifiedApproval=null;
 window.addEventListener('b3-order-ws-health',event=>{
