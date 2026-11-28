@@ -156,7 +156,7 @@
   function traceTraffic(action,event,used,metricMs){
     try{
       root.AndroidBridge?.orderTrafficDiagnostic?.(action.operation,event,
-        Math.max(0,Math.min(20,Math.trunc(Number(used)||0))),
+        Math.max(0,Math.min(70,Math.trunc(Number(used)||0))),
         Math.max(0,Math.min(300000,Math.round(Number(metricMs)||0))));
     }catch(_){}
   }
@@ -181,7 +181,8 @@
       }
       if(next!==lastBlockedUntil||allowance!==lastAllowance){
         const reason=blockedUntil>now?'WAIT_SERVER429':
-          rows.length>=10?'WAIT_SHARED':'WAIT_RESERVED';
+          statusRead?'WAIT_GET_CAP':
+          CRITICAL_TRAFFIC_OPS.has(action.operation)?'WAIT_SHARED':'WAIT_BACKGROUND';
         // metricMs is estimated remaining wait here; ADMITTED is actual wait.
         traceTraffic(action,reason,rows.length,next-now);
         traceNetwork(action,'BUDGET_BLOCKED',next-now);
