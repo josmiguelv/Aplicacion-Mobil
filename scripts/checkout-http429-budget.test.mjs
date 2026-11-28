@@ -296,3 +296,18 @@ test('payment waiting screen distinguishes queued/sending FORM from server ACK',
  assert.match(section,/Estamos enviando tu formulario a la sede/)
  assert.match(java,/WAIT_FORM_PRIORITY/)
 })
+
+test('manual tracking check promotes an existing background read without duplicating GET',async()=>{
+ const h=harness({manualTimers:true})
+ for(let i=0;i<4;i++)await h.wait({operation:'INTERACTION_STATUS',background:true})
+ const first=h.sharedStatus(entry,{background:true})
+ assert.ok(h.queue.length>0,'background GET waits at its four-read cap')
+ const second=h.sharedStatus(entry,{background:false})
+ assert.strictEqual(first,second,'reuse the same authenticated in-flight request')
+ await h.advance(500)
+ const response=await first
+ assert.equal(response.status,200)
+ assert.deepEqual(h.requests,['INTERACTION_STATUS'])
+ assert.equal(h.readCalls(h.now()).length,5)
+ assert.ok(h.traces.some(x=>x.stage==='STATUS_PRIORITY_PROMOTED'))
+})
