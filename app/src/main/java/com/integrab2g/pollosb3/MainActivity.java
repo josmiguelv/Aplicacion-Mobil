@@ -439,6 +439,14 @@ public class MainActivity extends Activity {
     }
 
     private final class Bridge {
+        // Diagnostic-only bridge: strict stage allowlist, monotonic timestamp and
+        // elapsed milliseconds. No user content, order identifiers or credentials.
+        @JavascriptInterface public void orderFlowDiagnostic(String stage,long elapsedMs){
+            if(stage==null||!stage.matches("B3_[A-Z0-9_]{2,64}")||
+               elapsedMs<0||elapsedMs>300000)return;
+            android.util.Log.i("B3OrderTrace","t="+android.os.SystemClock.elapsedRealtime()+
+                " stage="+stage+" elapsedMs="+elapsedMs);
+        }
         @JavascriptInterface public void subscribeOrderEvents(String json){configureOrderSocket(json);}
         @JavascriptInterface public void unsubscribeOrderEvents(){runOnUiThread(()->{stopOrderSocket();orderWsInteraction="";orderWsKey="";});}
         @JavascriptInterface public void signInWithGoogle() {
