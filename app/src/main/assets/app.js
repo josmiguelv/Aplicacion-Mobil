@@ -3542,13 +3542,20 @@ function isPaymentFormReady(){
 function paymentWaiting(){
  const c=window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation;
  const cashOrder=/^PAGO (AL RECIBIR|DE RESERVA - EFECTIVO)$/.test(c?.form?.form?.title||'');
+ // Distinguish local queued/sending FORM from a real server delivery ACK.
+ // Only SENT means the advisor may already have received the FORM.
+ const formSending=c?.status==='PREPARED'||c?.status==='SENDING';
+ const formSent=c?.status==='SENT';
  return '<div class="page b3-payment-status-page">'+heading(cashOrder?'Confirmación del pedido':'Confirmación de pago','app')+
   '<div class="b3-payment-status-main" role="status" aria-live="polite">'+
   '<div class="b3-payment-status-anim" aria-hidden="true"><div class="b3-payment-status-ring"></div><div class="b3-payment-status-center">'+ic(cashOrder?'store':'card',34)+'</div><span class="b3-payment-status-orbit"></span></div>'+
   '<div class="b3-payment-status-eyebrow">POLLOS B3 · VALIDACIÓN</div>'+
-  '<h2>'+(cashOrder?'Estamos confirmando tu pedido':'Estamos verificando tu pago')+'</h2>'+
-  '<p>'+(cashOrder?(c?.status==='SENT'?'La sede está revisando tu solicitud. Te avisaremos en cuanto confirme.':'Estamos verificando el envío de tu solicitud a la sede. No se enviará de nuevo automáticamente.'):(c?.status==='SENT'?'La sede está revisando el comprobante. Te avisaremos en cuanto confirme.':'Estamos verificando la entrega del comprobante a la sede. No se enviará de nuevo automáticamente.'))+'</p>'+
-  '<div class="b3-payment-status-note"><span class="b3-payment-status-dot"></span>Esperando confirmación del asesor</div>'+
+  '<h2>'+(formSending?'Estamos enviando tu formulario a la sede':cashOrder?'Estamos confirmando tu pedido':'Estamos verificando tu pago')+'</h2>'+
+  '<p>'+(formSending?'Estamos transmitiendo tu solicitud. Todavía no tenemos confirmación de entrega del formulario.':
+    cashOrder?(formSent?'La sede está revisando tu solicitud. Te avisaremos en cuanto confirme.':'Estamos verificando el envío de tu solicitud a la sede. No se enviará de nuevo automáticamente.'):
+    (formSent?'La sede está revisando el comprobante. Te avisaremos en cuanto confirme.':'Estamos verificando la entrega del comprobante a la sede. No se enviará de nuevo automáticamente.'))+'</p>'+
+  '<div class="b3-payment-status-note"><span class="b3-payment-status-dot"></span>'+
+  (formSending?'Enviando formulario':formSent?'Esperando confirmación del asesor':'Verificando entrega del formulario')+'</div>'+
   '</div>'+
   (paymentFormError?'<div class="notice" role="alert">'+esc(paymentFormError)+'</div>':'')+
   '<p class="smallprint" style="text-align:center">'+(cashOrder?'Pagarás en efectivo al recibir tu pedido. Tu solicitud está pendiente de aprobación.':'El comprobante enviado no representa una aprobación. Conservamos tu solicitud mientras esperamos la respuesta real.')+'</p>'+
