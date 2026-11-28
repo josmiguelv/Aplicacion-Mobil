@@ -67,21 +67,31 @@ test('background status reads reserve capacity for CREATE, first FORM and paymen
  for(const operation of important)await h.wait({operation})
  assert.equal(h.now(),begin,'commercial requests must not wait behind background GETs')
  assert.equal(h.readCalls(h.now()).length,10,'GET and POST still use ONE shared counter')
- assert.equal(h.allowance(status),6)
- assert.equal(h.allowance({operation:'INTERACTION_STATUS',wsWake:true}),8)
+ assert.equal(h.allowance(status),30)
+ assert.equal(h.allowance({operation:'INTERACTION_STATUS',wsWake:true}),36)
  assert.equal(h.allowance({operation:'INTERACTION_MESSAGE'}),10)
 })
 
-test('WebSocket-triggered decision verification has room without bypassing server protection',async()=>{
+test('verified agent GET works immediately after six or eight prior calls',async()=>{
  const h=harness()
- for(let i=0;i<6;i++)await h.wait(status)
+ for(let i=0;i<8;i++)await h.wait(status)
  const begin=h.now()
+ await h.wait(status)
  await h.wait({...status,wsWake:true})
- await h.wait({...status,wsWake:true})
+ assert.equal(h.now(),begin,'authenticated reply must not wait 50s on local reservation')
+ assert.equal(h.readCalls(h.now()).length,10)
+ assert.ok(!h.traffic.some(x=>x.operation==='INTERACTION_STATUS'&&x.stage==='WAIT_RESERVED'))
+})
+
+test('GET decision reads are bounded under server GET ceiling, even when WSS wakes',async()=>{
+ const h=harness()
+ for(let i=0;i<30;i++)await h.wait(status)
+ const begin=h.now()
+ for(let i=0;i<6;i++)await h.wait({...status,wsWake:true})
  assert.equal(h.now(),begin)
- assert.equal(h.readCalls(h.now()).length,8)
+ assert.equal(h.readCalls(h.now()).length,36)
  await h.wait({...status,wsWake:true})
- assert.ok(h.now()-begin>=61000,'ninth high-priority GET must respect shared budget')
+ assert.ok(h.now()-begin>=61000,'37th urgent GET respects a 36/min client ceiling')
 })
 
 test('even critical FORM requests wait at the real shared 10-slot ceiling',async()=>{
@@ -96,7 +106,7 @@ test('even critical FORM requests wait at the real shared 10-slot ceiling',async
 
 test('a queued fallback GET is promoted by WebSocket hint rather than duplicated',async()=>{
  const h=harness({manualTimers:true})
- for(let i=0;i<6;i++)await h.wait(status)
+ for(let i=0;i<30;i++)await h.wait(status)
  const first=h.sharedStatus(entry)
  assert.ok(h.queue.length>0,'GET is waiting on the reserved background cap')
  const second=h.sharedStatus(entry,{wsWake:true})
@@ -105,7 +115,7 @@ test('a queued fallback GET is promoted by WebSocket hint rather than duplicated
  const response=await first
  assert.equal(response.status,200)
  assert.deepEqual(h.requests,['INTERACTION_STATUS'])
- assert.equal(h.readCalls(h.now()).length,7)
+ assert.equal(h.readCalls(h.now()).length,31)
  assert.ok(h.traces.some(x=>x.stage==='STATUS_PRIORITY_PROMOTED'))
 })
 
@@ -140,10 +150,10 @@ test('idempotency and FORM HTTP 429 uncertainty guards remain intact',()=>{
 
 test('diagnostic audit reports reserved, shared and 429 waits with safe numeric context',async()=>{
  const h=harness()
- for(let i=0;i<6;i++)await h.wait(status)
- assert.equal(h.traffic.filter(x=>x.operation==='INTERACTION_STATUS'&&x.stage==='ADMITTED').length,6)
+ for(let i=0;i<30;i++)await h.wait(status)
+ assert.equal(h.traffic.filter(x=>x.operation==='INTERACTION_STATUS'&&x.stage==='ADMITTED').length,30)
  await h.wait(status)
- assert.ok(h.traffic.some(x=>x.operation==='INTERACTION_STATUS'&&x.stage==='WAIT_RESERVED'&&x.used===6))
+ assert.ok(h.traffic.some(x=>x.operation==='INTERACTION_STATUS'&&x.stage==='WAIT_RESERVED'&&x.used===20))
  for(let i=0;i<9;i++)await h.wait({operation:'INTERACTION_CREATE'})
  const before=h.now()
  await h.wait({operation:'INTERACTION_MESSAGE'})
@@ -171,4 +181,13 @@ test('both FORM phases and payment WSS verification are logged without personal 
  assert.match(app,/b3FlowTrace\(wsWake\?'PAYMENT_VERIFY_WSS_START':'PAYMENT_VERIFY_FALLBACK_START'\)/)
  assert.match(app,/b3FlowTrace\('PAYMENT_VERIFY_STILL_PENDING'/)
  assert.match(app,/b3FlowTrace\('PAYMENT_WSS_HINT_REPLAY'\)/)
+})
+
+
+test('first and second decisions retain timely fallback even with WSS OPEN',()=>{
+ assert.match(app,/return b3WsConnectionState==='OPEN'\?5500/)
+ assert.match(app,/Math\.max\(5000,Math\.min\(6500/)
+ assert.match(app,/function schedulePaymentDecisionPoll\(delay=4500,wsWake=false\)/)
+ assert.match(app,/paymentDecisionBusy=true;let delay=4500/)
+ assert.match(app,/delay=error\?\.httpStatus===429\?65000:5000/)
 })
