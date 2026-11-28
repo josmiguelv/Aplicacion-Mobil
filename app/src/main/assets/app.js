@@ -3759,14 +3759,23 @@ function schedulePaymentDecisionPoll(delay=8500,wsWake=false){
  // Retain incoming chat events while an authenticated status GET is running.
  // Never lose the next agent reply or create a concurrent HTTP request.
  if(paymentDecisionBusy){
-  if(wsWake)paymentWsWakeQueued=true;
+  if(wsWake){
+   paymentWsWakeQueued=true;
+   b3FlowTrace('PAYMENT_WSS_HINT_QUEUED');
+  }
   return;
  }
  paymentDecisionTimer=setTimeout(()=>{paymentDecisionTimer=null;void pollPaymentDecision(wsWake)},
   Math.max(wsWake?100:1000,delay));
 }
 async function pollPaymentDecision(wsWake=false){
- if(paymentDecisionBusy){if(wsWake)paymentWsWakeQueued=true;return;}
+ if(paymentDecisionBusy){
+  if(wsWake){
+   paymentWsWakeQueued=true;
+   b3FlowTrace('PAYMENT_WSS_HINT_QUEUED');
+  }
+  return;
+}
  const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
  if(entry?.paymentConfirmation?.status!=='SENT')return;
  paymentDecisionBusy=true;let delay=8500;
@@ -3774,9 +3783,12 @@ async function pollPaymentDecision(wsWake=false){
   const started=performance.now();
   b3FlowTrace('PAYMENT_VERIFY_START',
    b3ConversationElapsed(entry.interactionId,'paymentFormAck'));
+  b3FlowTrace(wsWake?'PAYMENT_VERIFY_WSS_START':'PAYMENT_VERIFY_FALLBACK_START');
   const result=await api.pollPaymentConfirmation(entry,{wsWake});
   b3FlowTrace('PAYMENT_CHAT_STATUS_VERIFIED',performance.now()-started);
   b3OrderTiming('payment_status',started);
+  if(!['ACCEPTED','REJECTED'].includes(result.decision))
+   b3FlowTrace('PAYMENT_VERIFY_STILL_PENDING',performance.now()-started);
   if(['ACCEPTED','REJECTED'].includes(result.decision)){
    b3FlowTrace(result.decision==='ACCEPTED'?'PAYMENT_ACCEPT_VERIFIED':'PAYMENT_REJECT_VERIFIED',
     b3ConversationElapsed(entry.interactionId,'paymentFormAck'));
@@ -3790,6 +3802,7 @@ async function pollPaymentDecision(wsWake=false){
    return;
   }
  }catch(error){
+  b3FlowTrace('PAYMENT_VERIFY_FAILED');
   delay=error?.httpStatus===429?65000:8000;
   paymentFormError='No pudimos actualizar la respuesta. La solicitud sigue registrada.';
   if(st.stage==='paymentWaiting')render();
@@ -3798,6 +3811,7 @@ async function pollPaymentDecision(wsWake=false){
   if(api.readInteraction()?.paymentConfirmation?.status==='SENT'){
    const wake=paymentWsWakeQueued;
    paymentWsWakeQueued=false;
+   if(wake)b3FlowTrace('PAYMENT_WSS_HINT_REPLAY');
    schedulePaymentDecisionPoll(wake?100:delay,wake);
   }else paymentWsWakeQueued=false;
  }
