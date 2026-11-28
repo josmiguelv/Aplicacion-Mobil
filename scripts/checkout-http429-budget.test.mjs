@@ -191,3 +191,41 @@ test('first and second decisions retain timely fallback even with WSS OPEN',()=>
  assert.match(app,/paymentDecisionBusy=true;let delay=4500/)
  assert.match(app,/delay=error\?\.httpStatus===429\?65000:5000/)
 })
+
+test('second FORM logs distinguish click, receipt, history baseline, POST and server ACK',()=>{
+ const submit=app.slice(app.indexOf('async function submitPaymentForm(){'),
+   app.indexOf('let paymentWsWakeQueued=false;'))
+ assert.match(submit,/b3FlowTrace\('FORM2_CONFIRM_CLICK'\)/)
+ assert.match(submit,/b3FlowTrace\('FORM2_CLICK_TO_BUSY_RENDER',performance\.now\(\)-flowAt\)/)
+ assert.match(submit,/b3FlowTrace\('FORM2_RECEIPT_UPLOAD_START'\)/)
+ assert.match(submit,/b3FlowTrace\('FORM2_RECEIPT_UPLOAD_DONE',performance\.now\(\)-receiptAt\)/)
+ assert.match(submit,/b3FlowTrace\('FORM2_PREPARE_START'\)/)
+ assert.match(submit,/b3FlowTrace\('FORM2_PREPARE_DONE',performance\.now\(\)-prepareAt\)/)
+ assert.match(submit,/b3FlowTrace\('FORM2_CLICK_TO_POST_READY',performance\.now\(\)-flowAt\)/)
+ assert.match(submit,/b3FlowTrace\('FORM2_CLICK_TO_ACK',performance\.now\(\)-flowAt\)/)
+ assert.match(submit,/b3FlowTrace\('FORM2_SUBMIT_FAILED',performance\.now\(\)-flowAt\)/)
+ for(const stage of ['FORM2_RECEIPT_HTTP_REQUEST','FORM2_RECEIPT_HTTP_DONE',
+  'FORM2_RECEIPT_CERTIFIED','FORM2_BASELINE_GET_START','FORM2_BASELINE_GET_DONE',
+  'FORM2_BASELINE_SAVED','FORM2_DISPATCH_START','FORM2_DISPATCH_PERSISTED',
+  'FORM2_SEND_ATTEMPT','FORM2_SEND_TO_ACK','FORM2_DELIVERED_ACK','FORM2_ACK_SAVED']){
+  assert.ok(src.includes("traceOrder('"+stage+"'"),stage+' stage missing')
+ }
+ assert.match(java,/android\.util\.Log\.i\("B3PaymentTrace","stage=RECEIPT_READ_DONE elapsedMs="/)
+ assert.match(java,/android\.util\.Log\.i\("B3PaymentTrace","stage=HTTP_BODY_WRITTEN operation="/)
+})
+
+test('second FORM diagnostics preserve single-send, verified history and original checkout order',()=>{
+ const submit=app.slice(app.indexOf('async function submitPaymentForm(){'),
+   app.indexOf('let paymentWsWakeQueued=false;'))
+ const milestones=['if(paymentFormBusy)',"const uploaded=await api.uploadPaymentReceipt(entry)",
+  'await api.preparePaymentConfirmation(api.readInteraction()',
+  "screen('paymentWaiting')","await api.sendPaymentConfirmation(api.readInteraction())",
+  'syncOrderSocket(api.readInteraction())','schedulePaymentDecisionPoll(1000)']
+ for(const mark of milestones)assert.ok(submit.includes(mark),mark+' missing')
+ const cash=submit.indexOf("if(st.pay==='cash')")
+ assert.ok(cash>=0&&cash<submit.indexOf('const receiptAt=performance.now()'))
+ assert.match(src,/if\(confirmation\.status==='UNCERTAIN'\|\|confirmation\.status==='SENDING'\)/)
+ assert.match(src,/if\(Number\(response\.status\)!==200\|\|response\.data\?\.delivered!==true/)
+ assert.match(src,/baselineIds:data\.agentMessages\.map\(m=>m\.id\)/)
+ assert.match(src,/if\(TRAFFIC_OPS\.has\(action\.operation\)\&\&Number\(response\?\.status\)===429\)/)
+})
