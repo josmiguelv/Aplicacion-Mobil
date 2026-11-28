@@ -3751,15 +3751,22 @@ async function submitPaymentForm(){
   if(['paymentProofPreview','paymentWaiting'].includes(st.stage))render();
  }
 }
+let paymentWsWakeQueued=false;
 function schedulePaymentDecisionPoll(delay=8500,wsWake=false){
  if(paymentDecisionTimer!==null)clearTimeout(paymentDecisionTimer);
  paymentDecisionTimer=null;
- if(paymentDecisionBusy||window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation?.status!=='SENT')return;
- paymentDecisionTimer=setTimeout(()=>{paymentDecisionTimer=null;void pollPaymentDecision()},
+ if(window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation?.status!=='SENT')return;
+ // Retain incoming chat events while an authenticated status GET is running.
+ // Never lose the next agent reply or create a concurrent HTTP request.
+ if(paymentDecisionBusy){
+  if(wsWake)paymentWsWakeQueued=true;
+  return;
+ }
+ paymentDecisionTimer=setTimeout(()=>{paymentDecisionTimer=null;void pollPaymentDecision(wsWake)},
   Math.max(wsWake?100:1000,delay));
 }
-async function pollPaymentDecision(){
- if(paymentDecisionBusy)return;
+async function pollPaymentDecision(wsWake=false){
+ if(paymentDecisionBusy){if(wsWake)paymentWsWakeQueued=true;return;}
  const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
  if(entry?.paymentConfirmation?.status!=='SENT')return;
  paymentDecisionBusy=true;let delay=8500;
@@ -3767,7 +3774,7 @@ async function pollPaymentDecision(){
   const started=performance.now();
   b3FlowTrace('PAYMENT_VERIFY_START',
    b3ConversationElapsed(entry.interactionId,'paymentFormAck'));
-  const result=await api.pollPaymentConfirmation(entry);
+  const result=await api.pollPaymentConfirmation(entry,{wsWake});
   b3FlowTrace('PAYMENT_CHAT_STATUS_VERIFIED',performance.now()-started);
   b3OrderTiming('payment_status',started);
   if(['ACCEPTED','REJECTED'].includes(result.decision)){
@@ -3788,7 +3795,11 @@ async function pollPaymentDecision(){
   if(st.stage==='paymentWaiting')render();
  }finally{
   paymentDecisionBusy=false;
-  if(api.readInteraction()?.paymentConfirmation?.status==='SENT')schedulePaymentDecisionPoll(delay);
+  if(api.readInteraction()?.paymentConfirmation?.status==='SENT'){
+   const wake=paymentWsWakeQueued;
+   paymentWsWakeQueued=false;
+   schedulePaymentDecisionPoll(wake?100:delay,wake);
+  }else paymentWsWakeQueued=false;
  }
 }
 let pickupRequestBusy=false,pickupRequestError='';
