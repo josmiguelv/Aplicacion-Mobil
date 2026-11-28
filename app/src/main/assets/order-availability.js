@@ -1343,7 +1343,8 @@
       try{
         const result=await nativeRequest({operation:'INTERACTION_COMMUNICATION_CLOSE',
           interactionId:key,accessKey:item.idempotencyKey,appId:item.appId,
-          storeId:item.storeId,reason:item.reason,background:true});
+          storeId:item.storeId,reason:item.reason,
+          background:item.reason==='ORDER_DELIVERED'});
         if(Number(result.status)!==200||result.data?.interactionId!==key||
            result.data?.communicationStatus!=='CLOSED'||
            (item.reason==='CLIENT_CANCELLED'&&result.data?.status!=='CANCELLED'))
