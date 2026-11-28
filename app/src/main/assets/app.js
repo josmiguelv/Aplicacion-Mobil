@@ -882,6 +882,20 @@ let b3WsWakeAt=0;
 let b3WsLastCheckAt=Number.NEGATIVE_INFINITY;
 let b3WsConnectionState='UNKNOWN';
 let b3PendingVerifiedApproval=null;
+// Privacy-safe event-to-verified-reply timing, keyed only in memory.
+const b3WsHintTimings=new Map();
+function b3RememberSocketHint(interactionId,type){
+ if(type==='INTERACTION_UPDATED'||!b3WsHintTimings.has(interactionId))
+  b3WsHintTimings.set(interactionId,performance.now());
+ if(b3WsHintTimings.size>25)b3WsHintTimings.delete(b3WsHintTimings.keys().next().value);
+}
+function b3LogVerifiedSocketLatency(interactionId,decision){
+ const started=b3WsHintTimings.get(interactionId);
+ if(started===undefined)return;
+ b3WsHintTimings.delete(interactionId);
+ console.info('[B3 order timing] ws_hint_to_verified_'+decision.toLowerCase(),
+  Math.round(performance.now()-started)+'ms');
+}
 window.addEventListener('b3-order-ws-health',event=>{
  const state=event?.detail?.state;
  if(['OPEN','CLOSED','FAILED','REJECTED'].includes(state)){
@@ -901,6 +915,7 @@ window.addEventListener('b3-order-status-event',event=>{
  if(!payload||!['INTERACTION_UPDATED','INTERACTION_SYNC_REQUIRED'].includes(payload.type)||
     typeof payload.interactionId!=='string')return;
  console.info('[B3 order timing] ws_hint',payload.type);
+ b3RememberSocketHint(payload.interactionId,payload.type);
  // WSS is a notification, not message content. Fetch verified history
  // for exactly the currently opened order's interaction.
  if(chatOverlay&&chatEntry()?.interactionId===payload.interactionId){
@@ -1027,9 +1042,10 @@ function agentStatusPollDelay(delay=6000,entry=null){
   b3InitialApprovalReads.set(entry.interactionId,2);
   return 3500;
  }
- // Do not generate a continuous series of GETs when WSS is healthy.
- // On a failed/disconnected WSS, recover via HTTP within ~7 seconds.
- return b3WsConnectionState==='OPEN'?22000:
+ // WSS remains the primary trigger. A short bounded HTTP recovery
+ // also covers silent/late events, including the server's startup cursor.
+ // Never allow a missed event to strand the first FORM for 22+ seconds.
+ return b3WsConnectionState==='OPEN'?7500:
   Math.max(6500,Math.min(8500,Number.isFinite(delay)?delay:8500));
 }
 function b3OrderTiming(stage,started){
@@ -1245,6 +1261,7 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
    return;
   }
   if(result.decision==='ACCEPTED'){
+   b3LogVerifiedSocketLatency(entry.interactionId,'ACCEPTED');
    const updated=api.readInteraction?.()||entry;
    if(updated.orderForm?.title==='VALIDACIÓN DE RECOJO'){
     if(updated.messageDelivered===true){revealVerifiedResponse(updated,'order','ACCEPTED');completeAcceptedPickup(updated);}
@@ -1259,6 +1276,7 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
    return;
   }
   if(result.decision==='REJECTED'){
+   b3LogVerifiedSocketLatency(entry.interactionId,'REJECTED');
    // The public Admin close contract has no AGENT_REJECTED reason.
    // Never claim a client cancellation to close a rejection remotely.
    finishTerminalOrderCommunication(entry.interactionId);
@@ -3906,6 +3924,7 @@ function finishTerminalOrderCommunication(interactionId){
  b3TerminalChatIds.add(interactionId);
  const opening=b3WsOpeningRechecks.get(interactionId);
  if(opening!==undefined){clearTimeout(opening);b3WsOpeningRechecks.delete(interactionId)}
+ b3WsHintTimings.delete(interactionId);
  const timer=b3ChatEventTimers.get(interactionId);
  if(timer!==undefined){clearTimeout(timer);b3ChatEventTimers.delete(interactionId)}
  b3ChatPendingRefresh.delete(interactionId);
@@ -4104,13 +4123,15 @@ function openChatOverlay(id=null){
  const entry=chatEntry();
  syncOrderSocket(window.B3OrderAvailability?.readInteraction?.());
  if(entry?.interactionId)void fetchOrderChatMessages(entry.interactionId);
- // HTTP fallback while chat is visible, never one poll per order.
+ // WSS is the primary message-arrival signal. Reconcile missed events
+ // at a bounded cadence instead of leaving chat stale for 25 seconds.
  if(b3ChatFallbackTimer!==null)clearInterval(b3ChatFallbackTimer);
  b3ChatFallbackTimer=setInterval(()=>{
   const active=chatOverlay?chatEntry():null;
-  if(active?.interactionId&&document.visibilityState==='visible')
+  if(active?.interactionId&&document.visibilityState==='visible'&&
+     !b3TerminalChatIds.has(active.interactionId))
    void fetchOrderChatMessages(active.interactionId);
- },25000);
+ },9000);
 }
 function closeChatOverlay(){
  if(!chatOverlay)return;
