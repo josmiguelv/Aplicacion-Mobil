@@ -468,8 +468,8 @@ public class MainActivity extends Activity {
                 "INTERACTION_DEVICE|INTERACTION_PAYMENT|INTERACTION_PAYMENT_STATUS|"+
                 "INTERACTION_RECEIPT_UPLOAD|INTERACTION_PAYMENT_FORM")||
                stage==null||!stage.matches(
-                "ADMITTED|WAIT_SERVER429|WAIT_SHARED|WAIT_RESERVED|HTTP_429|PAYMENT_EXPIRED")||
-               used<0||used>20||metricMs<0||metricMs>300000)return;
+                "ADMITTED|WAIT_SERVER429|WAIT_SHARED|WAIT_BACKGROUND|WAIT_GET_CAP|WAIT_RESERVED|HTTP_429|PAYMENT_EXPIRED")||
+               used<0||used>70||metricMs<0||metricMs>300000)return;
             android.util.Log.i("B3TrafficAudit","t="+android.os.SystemClock.elapsedRealtime()+
                 " operation="+operation+" stage="+stage+" used="+used+" metricMs="+metricMs);
         }
