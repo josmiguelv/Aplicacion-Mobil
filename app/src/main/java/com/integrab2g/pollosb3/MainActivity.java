@@ -960,7 +960,7 @@ public class MainActivity extends Activity {
                             java.net.URI image=new java.net.URI(imageUrl);
                             if(!"https".equalsIgnoreCase(image.getScheme())||
                                image.getHost()==null||image.getUserInfo()!=null||
-                               image.getRawQuery()!=null||image.getRawFragment()!=null||
+                               !String.valueOf(image.getRawQuery()).matches("s=[0-9a-fA-F]{64}")||image.getRawFragment()!=null||
                                !image.getPath().matches("/api/v1/mobile/payment-receipts/images/[0-9a-fA-F-]{36}"))
                                 throw new IllegalArgumentException("Invalid payment receipt URL");
                         } catch(java.net.URISyntaxException exception){
@@ -1031,7 +1031,7 @@ public class MainActivity extends Activity {
                             (orderApproval && (!(scheduledOrder?"Confirmar disponibilidad para delivery programado":"Confirmar disponibilidad para delivery").equals(form.optString("subtitle", "")) ||
                                 fields == null || fields.length() < (scheduledOrder?4:3) || fields.length() > 10)) ||
                             (paymentApproval && (!"Comprobante adjunto".equals(form.optString("subtitle", "")) ||
-                                !form.optString("imageUrl","").matches("https://[^\\s<>\\\"]+/api/v1/mobile/payment-receipts/[0-9a-fA-F-]{36}") ||
+                                !form.optString("imageUrl","").matches("https://[^\\s<>\\\"]+/api/v1/mobile/payment-receipts/images/[0-9a-fA-F-]{36}\\?s=[0-9a-fA-F]{64}") ||
                                 fields == null || fields.length() != 5)))
                             throw new IllegalArgumentException("Invalid Pollos B3 approval FORM");
                         if(pickupApproval){
@@ -1058,7 +1058,7 @@ public class MainActivity extends Activity {
                                 throw new IllegalArgumentException("Invalid pickup payment fields");
                             if(!(pickupCash?"Confirmar pago en efectivo al retirar":"Comprobante adjunto").equals(form.optString("subtitle","")))
                                 throw new IllegalArgumentException("Invalid pickup payment subtitle");
-                            if(!pickupCash&&!form.optString("imageUrl","").matches("https://[^\\s<>\\\"]+/api/v1/mobile/payment-receipts/images/[0-9a-fA-F-]{36}"))
+                            if(!pickupCash&&!form.optString("imageUrl","").matches("https://[^\\s<>\\\"]+/api/v1/mobile/payment-receipts/images/[0-9a-fA-F-]{36}\\?s=[0-9a-fA-F]{64}"))
                                 throw new IllegalArgumentException("Invalid pickup receipt");
                         }
                         int offset=scheduledOrder?1:0;
