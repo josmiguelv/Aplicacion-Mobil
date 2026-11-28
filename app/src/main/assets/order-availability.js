@@ -142,7 +142,11 @@
     // WSS is primary; normal GET fallback is sparse, so retain a generous
     // but bounded safety ceiling for GET and reserve the tighter gate for POST.
     // An actual HTTP 429 still activates the existing server-cooldown logic.
-    const allowance=statusRead?40:9;
+    // The initial FORM is the business-critical second POST immediately after
+    // CREATE. Keep its last local slot available instead of queueing it behind
+    // unrelated status reads or deferred device registrations. Server 429 still
+    // applies and is handled by the existing backoff/idempotency policy.
+    const allowance=statusRead?40:action.operation==='INTERACTION_MESSAGE'?10:9;
     const budgetStart=Date.now();
     if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
       traceOrder(action.operation+'_BUDGET_ENTER');
@@ -1048,9 +1052,9 @@
       return {decision:null,status:confirmation?.status||'NOT_SENT'};
     if(['ACCEPTED','REJECTED'].includes(confirmation.status))
       return {decision:confirmation.status,status:confirmation.status};
-    const response=await nativeRequest({operation:'INTERACTION_STATUS',
-      interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
-      appId:entry.body.appId,storeId:entry.body.storeId});
+    // Payment and order approval are replies in the SAME authenticated chat.
+    // Reuse concurrent reads without reusing any previous FORM acceptance.
+    const response=await sharedInteractionStatus(entry);
     if(Number(response.status)!==200)throw responseError(response,'No se pudo consultar la validacion de pago');
     const data=response.data||{};
     if(data.interactionId!==entry.interactionId||data.storeId!==entry.body.storeId||
