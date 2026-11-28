@@ -322,6 +322,19 @@ public class MainActivity extends Activity {
                 "window.dispatchEvent(new CustomEvent('b3-order-status-event',{detail:"+payload+"}))",null);});
         }catch(Exception ignored){}
     }
+    // Connection diagnostics are metadata-only. Never log an order identifier,
+    // customer identity, access key, URL query or WebSocket payload.
+    private void emitOrderSocketHealth(String state,int status){
+        android.util.Log.i("B3OrderWS","state="+state+" http="+status);
+        if(web==null)return;
+        try{
+            JSONObject data=new JSONObject();
+            data.put("state",state);data.put("httpStatus",status);
+            final String payload=data.toString();
+            runOnUiThread(()->{if(web!=null)web.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('b3-order-ws-health',{detail:"+payload+"}))",null);});
+        }catch(Exception ignored){}
+    }
     private void stopOrderSocket(){
         orderSocketGeneration++;
         if(orderSocketReconnect!=null)orderWsHandler.removeCallbacks(orderSocketReconnect);
@@ -347,7 +360,11 @@ public class MainActivity extends Activity {
             orderSocketIdentity=identity;
             orderSocket=orderWsHttp.newWebSocket(request,new okhttp3.WebSocketListener(){
                 @Override public void onOpen(okhttp3.WebSocket ws,okhttp3.Response response){
-                    runOnUiThread(()->{if(generation==orderSocketGeneration)orderSocketFailures=0;});
+                    runOnUiThread(()->{
+                        if(generation!=orderSocketGeneration)return;
+                        orderSocketFailures=0;
+                        emitOrderSocketHealth("OPEN",101);
+                    });
                 }
                 @Override public void onMessage(okhttp3.WebSocket ws,String message){
                     if(generation!=orderSocketGeneration||message.length()>1024)return;
@@ -368,15 +385,22 @@ public class MainActivity extends Activity {
                     if(status==400||status==401||status==403||status==404||status==426){
                         runOnUiThread(()->{
                             if(generation!=orderSocketGeneration)return;
+                            emitOrderSocketHealth("REJECTED",status);
                             if(orderSocket==ws)orderSocket=null;
                             if(orderSocketReconnect!=null)orderWsHandler.removeCallbacks(orderSocketReconnect);
                             orderSocketReconnect=null;
                         });
                         return;
                     }
+                    runOnUiThread(()->{
+                        if(generation==orderSocketGeneration)emitOrderSocketHealth("FAILED",status);
+                    });
                     scheduleOrderSocketReconnect(generation,ws);
                 }
                 @Override public void onClosed(okhttp3.WebSocket ws,int code,String reason){
+                    runOnUiThread(()->{
+                        if(generation==orderSocketGeneration)emitOrderSocketHealth("CLOSED",code);
+                    });
                     scheduleOrderSocketReconnect(generation,ws);
                 }
             });
