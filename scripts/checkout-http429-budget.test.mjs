@@ -281,7 +281,7 @@ test('previous-order polling pauses during checkout, but manual My Orders refres
  assert.match(app,/api\.readTrackingMessages\(entry,\{background\}\)/)
  assert.match(app,/refreshLiveTracking\(\{manual:true\}\)/)
  assert.match(src,/async function readTrackingMessages\(entry,\{background=false\}=\{\}\)/)
- assert.match(src,/reason:item\.reason,background:true/)
+ assert.match(src,/background:item\.reason==='ORDER_DELIVERED'/)
  assert.match(src,/let pendingFormPosts=0/)
  assert.match(src,/if\(commercialPost\)pendingFormPosts--/)
 })
@@ -319,4 +319,13 @@ test('pickup cash screens never describe an uploaded receipt',()=>{
  assert.ok(!cashPattern.test('PAGO RECOJO - YAPE'))
  const marker='const cashOrder=/^(?:PAGO (?:AL RECIBIR|DE RESERVA - EFECTIVO)|PAGO RECOJO - EFECTIVO)$/.test('
  assert.equal(app.split(marker).length-1,3)
+})
+
+test('cancellation stays high priority while only historical delivery closure is deferred',()=>{
+ const h=harness()
+ assert.equal(h.allowance({operation:'INTERACTION_COMMUNICATION_CLOSE',background:false}),10)
+ assert.equal(h.allowance({operation:'INTERACTION_COMMUNICATION_CLOSE',background:true}),7)
+ assert.match(src,/background:item\.reason==='ORDER_DELIVERED'/)
+ assert.match(src,/async function closeCommunication\(entry,\{reason\}=\{\}\)/)
+ assert.match(src,/nativeRequest\(\{operation:'INTERACTION_COMMUNICATION_CLOSE'/)
 })
