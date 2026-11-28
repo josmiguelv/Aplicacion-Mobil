@@ -1,4 +1,3 @@
-import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -6,9 +5,12 @@ plugins {
     id 'com.google.gms.google-services'
 }
 
-// Edit only <project>/.env to point Android at a different Administrador API.
-// The .env file is local and ignored by Git; CI uses .env.example unless
-// B3_API_BASE is provided as a Gradle property or environment variable.
+// Fixed production origin for Pollos B3 Android. One HTTPS origin serves
+// catalog, availability, orders, payment, notifications and WSS.
+// Do not read API hosts from .env, Gradle flags or environment variables.
+def apiBase = 'https://integrador.integra-b2g.com'
+
+// Keep .env support exclusively for the public Google Web OAuth client ID.
 def readEnv = { File file ->
     def values = new Properties()
     if (file.isFile()) file.withInputStream { stream -> values.load(stream) }
@@ -17,22 +19,6 @@ def readEnv = { File file ->
 def localEnvFile = rootProject.file('.env')
 def localEnv = readEnv(localEnvFile)
 def exampleEnv = readEnv(rootProject.file('.env.example'))
-def configuredApi = project.findProperty('B3_API_BASE') ?:
-        System.getenv('B3_API_BASE') ?:
-        (localEnvFile.isFile() ? localEnv.getProperty('B3_API_BASE') : exampleEnv.getProperty('B3_API_BASE'))
-def apiBase = configuredApi == null ? '' : configuredApi.toString().trim()
-def apiUri
-try {
-    apiUri = new URI(apiBase)
-} catch (Exception ignored) {
-    throw new GradleException('B3_API_BASE inválida: configura una URL HTTPS válida en .env.')
-}
-if (apiUri.scheme != 'https' || !apiUri.host || apiUri.rawUserInfo != null ||
-        apiUri.rawQuery != null || apiUri.rawFragment != null ||
-        (apiUri.rawPath && apiUri.rawPath != '/')) {
-    throw new GradleException('B3_API_BASE debe ser un origen HTTPS sin ruta, parámetros ni credenciales (ej. https://api.ejemplo.com).')
-}
-apiBase = apiUri.toString().replaceAll('/+$', '')
 
 // Public OAuth Web client ID, NOT an OAuth client secret.
 // Empty disables Google login but keeps the existing APK build working.
