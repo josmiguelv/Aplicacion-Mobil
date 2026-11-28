@@ -280,19 +280,53 @@ function pickupAvailabilityIssue(s,{scheduled=false}={}){
  return '';
 }
 const pickupAgentStatus=new Map();
+const pickupAgentCheckFailed=new Set();
 let pickupAgentCheckGeneration=0;
-async function refreshPickupAgentStatus(){
+let pickupAgentCheckState='idle'; // idle | loading | ready | error
+let pickupAgentCheckError='';
+let pickupSelectingStoreId='';
+async function refreshPickupAgentStatus({reloadConfig=false}={}){
  const generation=++pickupAgentCheckGeneration;
- const api=window.B3OrderAvailability;
- const candidates=shops.filter(s=>s.active===true&&s.pickup_enabled===true&&s.hoursConfigured===true&&s.isOpen===true);
+ pickupAgentCheckState='loading';
+ pickupAgentCheckError='';
  pickupAgentStatus.clear();
- if(!api?.checkAgentAvailability){render();return}
- await Promise.all(candidates.map(async store=>{
-  let available=false;
-  try{const result=await api.checkAgentAvailability({appId:APP_ID,storeId:store.id});available=result?.available===true}catch(error){console.warn('[B3 pickup agent check]',String(store.id),error?.name||'error')}
-  if(generation===pickupAgentCheckGeneration)pickupAgentStatus.set(String(store.id),available);
- }));
- if(generation===pickupAgentCheckGeneration)render();
+ pickupAgentCheckFailed.clear();
+ if(st.stage==='locations'||fulfillmentModal==='pickup')render();
+ try{
+  // The published list and opening hours must come from the current Admin
+  // configuration. Only an independent successful availability response can
+  // mark an enabled/open store as available for immediate pickup.
+  if(reloadConfig)await fetchConfig({strict:true});
+  if(generation!==pickupAgentCheckGeneration)return;
+  if(!st.configReady)throw Error('No se pudo confirmar el catálogo de sedes.');
+  const api=window.B3OrderAvailability;
+  const candidates=shops.filter(s=>s.active===true&&s.pickup_enabled===true&&
+   s.hoursConfigured===true&&s.isOpen===true);
+  if(candidates.length&&!api?.checkAgentAvailability)
+   throw Error('No se pudo iniciar la consulta de atención de las sedes.');
+  const results=await Promise.all(candidates.map(async store=>{
+   try{
+    const result=await api.checkAgentAvailability({appId:APP_ID,storeId:store.id});
+    return {id:String(store.id),available:result?.available===true,failed:false};
+   }catch(error){
+    console.warn('[B3 pickup agent check]',String(store.id),error?.name||'error');
+    return {id:String(store.id),available:false,failed:true};
+   }
+  }));
+  if(generation!==pickupAgentCheckGeneration)return;
+  results.forEach(result=>{
+   if(result.failed)pickupAgentCheckFailed.add(result.id);
+   else pickupAgentStatus.set(result.id,result.available);
+  });
+  pickupAgentCheckState='ready';
+ }catch(error){
+  if(generation!==pickupAgentCheckGeneration)return;
+  pickupAgentCheckState='error';
+  pickupAgentCheckError='No pudimos consultar las sedes. Comprueba tu conexión e inténtalo nuevamente.';
+  console.warn('[B3 pickup stores]',error?.name||'error');
+ }
+ if(generation===pickupAgentCheckGeneration&&
+    (st.stage==='locations'||fulfillmentModal==='pickup'))render();
 }
 function eligibleForPickup(s){return !!s&&s.active===true&&s.pickup_enabled===true&&
  s.hoursConfigured===true&&s.isOpen===true&&pickupAgentStatus.get(String(s.id))===true}
@@ -306,10 +340,19 @@ function pickupPaymentWarning(s){
   :'';
 }
 function storeStatusHtml(s){
+ if(s.active!==true||s.pickup_enabled!==true)
+  return '<span class="pickup-status closed">No disponible para recojo</span>';
  if(s.hoursConfigured!==true)return '<span class="pickup-status closed">Horario no confirmado</span>';
- const state=s.isOpen===true&&pickupAgentStatus.get(String(s.id))!==true?'No disponible':s.isOpen===true?'Abierto':'Cerrado';
- const until=s.isOpen===true&&/^([01]\d|2[0-3]):[0-5]\d$/.test(s.closesAt||'')?' · Hasta las '+esc(s.closesAt):'';
- return '<span class="pickup-status '+(state==='Abierto'?'open':'closed')+'">'+state+(state==='Abierto'?until:'')+'</span>';
+ if(s.isOpen!==true)return '<span class="pickup-status closed">Cerrado</span>';
+ const id=String(s.id);
+ if(pickupAgentCheckState==='loading'&&!pickupAgentStatus.has(id))
+  return '<span class="pickup-status checking">Consultando...</span>';
+ if(pickupAgentCheckFailed.has(id)||!pickupAgentStatus.has(id))
+  return '<span class="pickup-status checking">Sin confirmar</span>';
+ const available=pickupAgentStatus.get(id)===true;
+ const until=available&&/^([01]\d|2[0-3]):[0-5]\d$/.test(s.closesAt||'')?' · Hasta las '+esc(s.closesAt):'';
+ return '<span class="pickup-status '+(available?'open':'closed')+'">'+
+  (available?'Abierto':'No disponible')+until+'</span>';
 }
 function straightDistanceKm(s){
  if(!st.coords||!Number.isFinite(st.coords.lat)||!Number.isFinite(st.coords.lng)||
@@ -1902,7 +1945,8 @@ window.b3NativeLocation=(lat,lng,error)=>{
 async function confirmStore(mode,id,{showDetails=false}={}){
  if(mode!=='pickup')return toast('Para delivery, confirma la dirección y solicita una tarifa de reparto.');
  if(checkoutRefreshPending)return false;
- checkoutRefreshPending=true;checkoutReviewNote='';render();
+ checkoutRefreshPending=true;pickupSelectingStoreId=String(id);
+ checkoutReviewNote='';render();
  try{
   // Do not accept a pickup store from a stale home card or cached location list.
   await fetchConfig({strict:true});
@@ -1943,7 +1987,7 @@ async function confirmStore(mode,id,{showDetails=false}={}){
   else screen('locations');
   return false;
  }finally{
-  checkoutRefreshPending=false;
+  checkoutRefreshPending=false;pickupSelectingStoreId='';
   render();
  }
 }
