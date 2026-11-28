@@ -8,32 +8,32 @@ Esta rama de GitHub tiene una implementación Android WebView; **es diferente** 
 
 Abrir esta carpeta raíz en Android Studio con JDK 17, SDK 35, Gradle 8.11.1 y Android Gradle Plugin 8.7.3. Compilar `app:assembleDebug` o Build APK(s). **No se ha probado este APK en un dispositivo físico**.
 
-## Cambiar la URL de la API Android (un solo archivo)
+## API de Administrador Web — dominio definitivo
 
-Para compilar apuntando a otra API del Administrador Web, crea una vez el archivo **`.env`** en la raíz del repositorio:
+Pollos B3 Android utiliza siempre **https://integrador.integra-b2g.com**.
+La URL está definida una sola vez en `app/build.gradle` como `apiBase` y
+se incorpora a los recursos `b3_api_base` y `b3_notifications_api_base`.
+El mismo origen se reutiliza para catálogo, pedidos, reservas, pagos,
+notificaciones y conexión WebSocket sobre `wss://`.
 
-```powershell
-Copy-Item .env.example .env
-notepad .env
-```
+No es necesaria la variable `B3_API_BASE` en `.env`, `.env.example`,
+propiedades Gradle ni variables de entorno. Los valores antiguos se ignoran.
+El archivo `.env`, si existe, sigue siendo opcional para
+`B3_GOOGLE_WEB_CLIENT_ID` (identificador público de Google).
 
-Modifica **solo** esta línea, sin comillas ni `/api/v1` al final:
-
-```dotenv
-B3_API_BASE=https://tu-servidor.example.com
-```
-
-Luego compila normalmente:
+Compilar e instalar sobre la aplicación existente:
 
 ```powershell
 .\gradlew.bat assembleDebug
+$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+& $adb devices
+& $adb install -r ".\app\build\outputs\apk\debug\app-debug.apk"
 ```
 
-APK: `app\build\outputs\apk\debug\app-debug.apk`.
-
-El valor se incrusta en la APK compilada y alimenta **la misma URL** para catálogo, disponibilidad, pedidos, FORM y notificaciones. No cambies `MainActivity.java`, `app.js` ni `app/build.gradle` para cambiar el servidor. Debe ser un origen **HTTPS** (sin ruta, credenciales, parámetros ni fragmentos); Gradle detiene la compilación si el formato es inválido. Los cambios posteriores al `.env` solo requieren volver a compilar e instalar el APK.
-
-`.env` es local y no se sube a Git. Los builds de **GitHub Actions** (que no ven tu `.env` local) usan `.env.example` a menos que se configure `B3_API_BASE` como variable de entorno o propiedad de Gradle en CI. `-PB3_API_BASE=...` y la variable de entorno `B3_API_BASE` tienen prioridad sobre `.env` si se proporcionan expresamente. No coloques tokens ni secretos en estos archivos ni en el APK.
+La APK se genera en `app/build/outputs/apk/debug/app-debug.apk`. No se
+requiere desinstalar la versión anterior si la firma es compatible.
+Una compilación exitosa no garantiza que las API del servidor respondan:
+la conectividad y los endpoints se comprueban de forma independiente.
 
 ## Conexión a la web
 
@@ -61,7 +61,7 @@ Los campos de productos/precios son una representación de la carta publicada en
 
 **Alcance:** `FORM` se utiliza únicamente para solicitar aprobación del pedido de Delivery. Cancelaciones, seguimiento, cotizaciones, pagos y notificaciones no lo usan. La creación utiliza `Idempotency-Key` propio, mientras que el FORM utiliza **otra clave UUID persistente** y el `X-Order-Access-Key` original. Reintentos permitidos usan el mismo FORM y la misma clave. Tras HTTP 503, timeout o fallo de transporte incierto se **suspende el reenvío automático** hasta que el backend pueda confirmar si registró el FORM. Tras HTTP 400/409 o un HTTP 200 sin `type: "FORM"`, no se confirma entrega ni se reenvía automáticamente.
 
-**Compilación estándar:** `.\gradlew.bat assembleDebug`. La URL predeterminada del administrador es `https://integrador.integra-b2g.com`; `-PB3_API_BASE=...` puede sobrescribirla. Se retiró `B3_ORDER_FORM_ENABLED`.
+**Compilación estándar:** `.\gradlew.bat assembleDebug`. El origen fijo del Administrador es `https://integrador.integra-b2g.com`. Se retiró `B3_ORDER_FORM_ENABLED`.
 
 **Dependencia externa conocida:** la última implementación del administrador revisada todavía valida el cuerpo antiguo del endpoint `/message` y puede rechazar un `FORM`. No se ha modificado el administrador ni TU VERSO en este cambio. Hasta verificar compatibilidad en el administrador, no afirmar entrega real del FORM ni botones renderizados.
 
