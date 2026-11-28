@@ -132,11 +132,19 @@
   const CRITICAL_TRAFFIC_OPS=new Set(['INTERACTION_CREATE','INTERACTION_MESSAGE',
     'INTERACTION_PAYMENT_FORM','INTERACTION_PAYMENT','INTERACTION_RECEIPT_UPLOAD',
     'INTERACTION_CANCEL','INTERACTION_COMMUNICATION_CLOSE']);
+  // FORM POSTs (including the receipt-upload prerequisite) outrank optional
+  // device registration and durable close-outbox replay, without bypassing
+  // the server's shared GET/POST limiter or its 429 cooldown.
+  const FORM_SEND_TRAFFIC_OPS=new Set([
+    'INTERACTION_MESSAGE','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'
+  ]);
+  let pendingFormPosts=0;
   function trafficAllowance(action){
     // Critical order/payment decisions must never wait behind the former
     // six-status reservation. GET responses are authorized by the server,
     // and the server applies its own GET 60/min IP limiter.
     if(action.operation==='INTERACTION_STATUS')return action.wsWake===true?36:30;
+    if(action.background===true)return 7;
     if(CRITICAL_TRAFFIC_OPS.has(action.operation))return 10;
     // Keep noncritical device/availability calls sparse.
     return 7;
@@ -164,9 +172,21 @@
     if(!TRAFFIC_OPS.has(action.operation))return;
     const statusRead=action.operation==='INTERACTION_STATUS';
     const budgetStart=Date.now();
-    let lastBlockedUntil=0,lastAllowance=-1;
+    let lastBlockedUntil=0,lastAllowance=-1,priorityBlocked=false;
     traceNetwork(action,'BUDGET_ENTER');
     while(true){
+      // Passive tasks must never take the last available slot ahead of a
+      // FORM already waiting. Explicit cancel/close isn't marked background.
+      if(pendingFormPosts>0&&(action.background===true||
+         action.operation==='INTERACTION_DEVICE')){
+        if(!priorityBlocked){
+          traceTraffic(action,'WAIT_FORM_PRIORITY',recentInteractionCalls().length,0);
+          priorityBlocked=true;
+        }
+        await new Promise(resolve=>root.setTimeout(resolve,250));
+        continue;
+      }
+      priorityBlocked=false;
       // The in-flight request may be promoted by a WebSocket hint; recompute
       // priority on each attempt instead of freezing it at queue entry.
       const allowance=trafficAllowance(action);
@@ -208,28 +228,34 @@
     if (!root.AndroidBridge || typeof root.AndroidBridge.orderAvailabilityRequest !== 'function')
       throw Error('La conexión segura de pedidos requiere la aplicación Android actualizada.');
     const queuedAt=Date.now();
-    traceNetwork(action,'REQUEST_START');
-    await waitForTrafficBudget(action);
-    const budgetWaitMs=Date.now()-queuedAt;
-    if(budgetWaitMs>=200)
-      console.info('[B3 order timing] traffic_budget_wait',action.operation,budgetWaitMs+'ms');
-    const sentAt=Date.now();
-    traceNetwork(action,'HTTP_START',sentAt-queuedAt);
+    const commercialPost=FORM_SEND_TRAFFIC_OPS.has(action.operation);
+    if(commercialPost)pendingFormPosts++;
     try{
-      const response=await nativeRequestRaw(action);
-      traceNetwork(action,'HTTP_DONE',Date.now()-sentAt);
-      if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation))
-        traceOrder('RESPONSE_HTTP_'+(Number(response?.status)||0));
-      if(TRAFFIC_OPS.has(action.operation)&&Number(response?.status)===429){
-        blockedUntil=Math.max(blockedUntil,Date.now()+61000);
-        traceTraffic(action,'HTTP_429',recentInteractionCalls().length,61000);
+      traceNetwork(action,'REQUEST_START');
+      await waitForTrafficBudget(action);
+      const budgetWaitMs=Date.now()-queuedAt;
+      if(budgetWaitMs>=200)
+        console.info('[B3 order timing] traffic_budget_wait',action.operation,budgetWaitMs+'ms');
+      const sentAt=Date.now();
+      traceNetwork(action,'HTTP_START',sentAt-queuedAt);
+      try{
+        const response=await nativeRequestRaw(action);
+        traceNetwork(action,'HTTP_DONE',Date.now()-sentAt);
+        if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation))
+          traceOrder('RESPONSE_HTTP_'+(Number(response?.status)||0));
+        if(TRAFFIC_OPS.has(action.operation)&&Number(response?.status)===429){
+          blockedUntil=Math.max(blockedUntil,Date.now()+61000);
+          traceTraffic(action,'HTTP_429',recentInteractionCalls().length,61000);
+        }
+        console.info('[B3 order timing] http',action.operation,Number(response?.status)||0,(Date.now()-sentAt)+'ms');
+        return response;
+      }catch(error){
+        traceNetwork(action,'HTTP_FAILED',Date.now()-sentAt);
+        console.info('[B3 order timing] http_failed',action.operation,(Date.now()-sentAt)+'ms');
+        throw error;
       }
-      console.info('[B3 order timing] http',action.operation,Number(response?.status)||0,(Date.now()-sentAt)+'ms');
-      return response;
-    }catch(error){
-      traceNetwork(action,'HTTP_FAILED',Date.now()-sentAt);
-      console.info('[B3 order timing] http_failed',action.operation,(Date.now()-sentAt)+'ms');
-      throw error;
+    }finally{
+      if(commercialPost)pendingFormPosts--;
     }
   }
   function nativeRequestRaw(action) {
@@ -1309,7 +1335,7 @@
       try{
         const result=await nativeRequest({operation:'INTERACTION_COMMUNICATION_CLOSE',
           interactionId:key,accessKey:item.idempotencyKey,appId:item.appId,
-          storeId:item.storeId,reason:item.reason});
+          storeId:item.storeId,reason:item.reason,background:true});
         if(Number(result.status)!==200||result.data?.interactionId!==key||
            result.data?.communicationStatus!=='CLOSED'||
            (item.reason==='CLIENT_CANCELLED'&&result.data?.status!=='CANCELLED'))
