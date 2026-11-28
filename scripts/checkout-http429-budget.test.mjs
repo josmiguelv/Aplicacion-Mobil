@@ -123,7 +123,7 @@ test('payment WSS signal reaches the authenticated read and is not lost while bu
  assert.match(src,/sharedInteractionStatus\(entry,\{wsWake\}\)/)
  assert.match(app,/void pollPaymentDecision\(wsWake\)/)
  assert.match(app,/pollPaymentConfirmation\(entry,\{wsWake\}\)/)
- assert.match(app,/if\(wsWake\)paymentWsWakeQueued=true/)
+ assert.match(app,/if\(wsWake\)\s*\{\s*paymentWsWakeQueued=true;/)
  assert.match(app,/schedulePaymentDecisionPoll\(wake\?100:delay,wake\)/)
 })
 
