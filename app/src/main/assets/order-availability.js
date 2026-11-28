@@ -137,7 +137,10 @@
     const entry=readInteraction();
     const awaitingDecision=statusRead&&['SUBMITTING','PENDING'].includes(entry?.status)&&
       !entry?.paymentConfirmation;
-    const allowance=awaitingDecision?6:9;
+    // WSS hints get reserved read capacity without bypassing the
+    // 60-second traffic cap or server-issued 429 cooldown.
+    const allowance=statusRead&&action.wsWake===true&&awaitingDecision?8:
+      awaitingDecision?6:9;
     while(true){
       const now=Date.now(),rows=recentInteractionCalls(now);
       const next=Math.max(blockedUntil,rows.length>=allowance?rows[0]+61000:now);
@@ -681,12 +684,12 @@
     }
     return {decision:null,agentMessageId:null};
   }
-  async function pollInteraction(entry){
+  async function pollInteraction(entry,{wsWake=false}={}){
     if(!entry||!UUID.test(entry.interactionId)||!UUID.test(entry.idempotencyKey))
       throw Error('No existe interacción para consultar.');
     const response=await nativeRequest({operation:'INTERACTION_STATUS',
       interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
-      appId:entry.body.appId,storeId:entry.body.storeId});
+      appId:entry.body.appId,storeId:entry.body.storeId,...(wsWake?{wsWake:true}:{})});
     if(Number(response.status)!==200)
       throw responseError(response,'No se pudo consultar la decisión del asesor');
     const data=response.data||{};
