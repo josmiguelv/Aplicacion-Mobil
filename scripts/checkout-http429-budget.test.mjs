@@ -153,7 +153,7 @@ test('diagnostic audit reports reserved, shared and 429 waits with safe numeric 
  for(let i=0;i<30;i++)await h.wait(status)
  assert.equal(h.traffic.filter(x=>x.operation==='INTERACTION_STATUS'&&x.stage==='ADMITTED').length,30)
  await h.wait(status)
- assert.ok(h.traffic.some(x=>x.operation==='INTERACTION_STATUS'&&x.stage==='WAIT_RESERVED'&&x.used===20))
+ assert.ok(h.traffic.some(x=>x.operation==='INTERACTION_STATUS'&&x.stage==='WAIT_GET_CAP'&&x.used===30))
  for(let i=0;i<9;i++)await h.wait({operation:'INTERACTION_CREATE'})
  const before=h.now()
  await h.wait({operation:'INTERACTION_MESSAGE'})
