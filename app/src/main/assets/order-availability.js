@@ -129,16 +129,16 @@
     'INTERACTION_STATUS','INTERACTION_CANCEL','INTERACTION_COMMUNICATION_CLOSE','INTERACTION_DEVICE','INTERACTION_PAYMENT',
     'INTERACTION_PAYMENT_STATUS','INTERACTION_RECEIPT_UPLOAD','INTERACTION_PAYMENT_FORM']);
   let blockedUntil=0;
-  const CRITICAL_TRAFFIC_OPS=new Set(['INTERACTION_CREATE','INTERACTION_MESSAGE',
+  const CRITICAL_TRAFFIC_OPS=new Set(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_CHAT_TEXT',
     'INTERACTION_PAYMENT_FORM','INTERACTION_PAYMENT','INTERACTION_RECEIPT_UPLOAD',
     'INTERACTION_CANCEL','INTERACTION_COMMUNICATION_CLOSE']);
   // FORM POSTs (including the receipt-upload prerequisite) outrank optional
   // device registration and durable close-outbox replay, without bypassing
   // the server's shared GET/POST limiter or its 429 cooldown.
   const FORM_SEND_TRAFFIC_OPS=new Set([
-    'INTERACTION_MESSAGE','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'
+    'INTERACTION_MESSAGE','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD','INTERACTION_CHAT_TEXT'
   ]);
-  let pendingFormPosts=0;
+  let pendingInteractivePosts=0;
   function trafficAllowance(action){
     // Critical order/payment decisions must never wait behind the former
     // six-status reservation. GET responses are authorized by the server,
@@ -157,7 +157,7 @@
     }catch(_){return []}
   }
   function traceNetwork(action,stage,elapsed=0){
-    if(!['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation))return;
+    if(!['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_CHAT_TEXT','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation))return;
     traceOrder(action.operation+'_'+stage,elapsed);
   }
   // Native diagnostics accept only fixed operation/event enums and numeric
@@ -178,7 +178,7 @@
     while(true){
       // Passive tasks must never take the last available slot ahead of a
       // FORM already waiting. Explicit cancel/close isn't marked background.
-      if(pendingFormPosts>0&&(action.background===true||
+      if(pendingInteractivePosts>0&&(action.background===true||
          action.operation==='INTERACTION_DEVICE'||action.operation==='AGENT_AVAILABILITY')){
         if(!priorityBlocked){
           traceTraffic(action,'WAIT_FORM_PRIORITY',recentInteractionCalls().length,0);
@@ -230,7 +230,7 @@
       throw Error('La conexión segura de pedidos requiere la aplicación Android actualizada.');
     const queuedAt=Date.now();
     const commercialPost=FORM_SEND_TRAFFIC_OPS.has(action.operation);
-    if(commercialPost)pendingFormPosts++;
+    if(commercialPost)pendingInteractivePosts++;
     try{
       traceNetwork(action,'REQUEST_START');
       await waitForTrafficBudget(action);
@@ -242,7 +242,7 @@
       try{
         const response=await nativeRequestRaw(action);
         traceNetwork(action,'HTTP_DONE',Date.now()-sentAt);
-        if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation))
+        if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_CHAT_TEXT','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation))
           traceOrder('RESPONSE_HTTP_'+(Number(response?.status)||0));
         if(TRAFFIC_OPS.has(action.operation)&&Number(response?.status)===429){
           blockedUntil=Math.max(blockedUntil,Date.now()+61000);
@@ -256,7 +256,7 @@
         throw error;
       }
     }finally{
-      if(commercialPost)pendingFormPosts--;
+      if(commercialPost)pendingInteractivePosts--;
     }
   }
   function nativeRequestRaw(action) {
@@ -928,10 +928,10 @@
   }
   // Read-only verified OUTBOUND conversation messages for delivery follow-up.
   // This does not reinterpret the first order approval or mutate the payment.
-  async function readTrackingMessages(entry,{background=false}={}){
+  async function readTrackingMessages(entry,{background=false,wsWake=false}={}){
     if(!entry||!UUID.test(entry.interactionId)||!UUID.test(entry.idempotencyKey))
       throw Error('No existe una interacción para seguir el pedido.');
-    const response=await sharedInteractionStatus(entry,{background});
+    const response=await sharedInteractionStatus(entry,{background,wsWake});
     if(Number(response.status)!==200)
       throw responseError(response,'No se pudo actualizar el seguimiento del pedido');
     const data=response.data||{};
