@@ -908,6 +908,8 @@ public class MainActivity extends Activity {
                             !key.matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}") ||
                             key.equalsIgnoreCase(accessKey)||selectedPaymentProofUri==null)
                             throw new IllegalArgumentException("Invalid proof upload identifiers");
+                        final long receiptReadStartedAt=android.os.SystemClock.elapsedRealtime();
+                        android.util.Log.i("B3PaymentTrace","stage=RECEIPT_READ_START");
                         try(java.io.InputStream input=getContentResolver().openInputStream(selectedPaymentProofUri);
                             java.io.ByteArrayOutputStream output=new java.io.ByteArrayOutputStream()){
                             if(input==null)throw new IllegalArgumentException("Cannot read selected image");
@@ -925,6 +927,9 @@ public class MainActivity extends Activity {
                                 (paymentReceiptBytes[2]&255)==78&&(paymentReceiptBytes[3]&255)==71)
                             paymentReceiptMime="image/png";
                         else throw new IllegalArgumentException("Proof must be JPEG or PNG");
+                        android.util.Log.i("B3PaymentTrace","stage=RECEIPT_READ_DONE elapsedMs="+
+                            (android.os.SystemClock.elapsedRealtime()-receiptReadStartedAt)+
+                            " bytes="+paymentReceiptBytes.length);
                         path="/api/v1/mobile/interactions/"+interactionId+"/payment-receipt/upload?appId="+
                             java.net.URLEncoder.encode(appId,"UTF-8")+"&storeId="+
                             java.net.URLEncoder.encode(storeId,"UTF-8");
@@ -1240,6 +1245,7 @@ public class MainActivity extends Activity {
                         connection.setRequestProperty("Cache-Control", "no-store");
                         if (accessKey != null) connection.setRequestProperty("X-Order-Access-Key", accessKey);
                         if ("POST".equals(httpMethod)) {
+                            final long bodyWriteStartedAt=android.os.SystemClock.elapsedRealtime();
                             connection.setRequestProperty("Content-Type", paymentReceiptBytes==null?"application/json":paymentReceiptMime);
                             if (key != null) connection.setRequestProperty("Idempotency-Key", key);
                             connection.setDoOutput(true);
@@ -1248,6 +1254,11 @@ public class MainActivity extends Activity {
                             }
                             if ("INTERACTION_MESSAGE".equals(operation) || "INTERACTION_PAYMENT_FORM".equals(operation))
                                 android.util.Log.i("B3FormAudit","stage=HTTP_BODY_WRITTEN type=FORM fields="+approvalFormFields);
+                            if ("INTERACTION_RECEIPT_UPLOAD".equals(operation) ||
+                                "INTERACTION_MESSAGE".equals(operation) ||
+                                "INTERACTION_PAYMENT_FORM".equals(operation))
+                                android.util.Log.i("B3PaymentTrace","stage=HTTP_BODY_WRITTEN operation="+operation+
+                                    " elapsedMs="+(android.os.SystemClock.elapsedRealtime()-bodyWriteStartedAt));
                         } else if ("GET".equals(operation)) {
                             connection.setRequestProperty("Authorization", "Bearer " + token);
                         }
@@ -1297,6 +1308,9 @@ public class MainActivity extends Activity {
                 } catch (IllegalArgumentException rejected) {
                     if ("INTERACTION_MESSAGE".equals(operation)||"INTERACTION_PAYMENT_FORM".equals(operation))
                         android.util.Log.w("B3FormAudit","stage=LOCAL_REJECT httpStatus=NONE");
+                    if ("INTERACTION_RECEIPT_UPLOAD".equals(operation)||
+                        "INTERACTION_PAYMENT_FORM".equals(operation))
+                        android.util.Log.w("B3PaymentTrace","stage=LOCAL_REJECT operation="+operation);
                     if ("ORDER_SURVEY".equals(operation))
                         android.util.Log.w("B3SurveyAudit","stage=LOCAL_REJECT httpStatus=NONE reason="+rejected.getMessage());
                     try {
@@ -1311,6 +1325,9 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {
                     if ("INTERACTION_MESSAGE".equals(operation))
                         android.util.Log.w("B3FormAudit","stage=TRANSPORT_ERROR httpStatus=UNKNOWN");
+                    if ("INTERACTION_RECEIPT_UPLOAD".equals(operation)||
+                        "INTERACTION_PAYMENT_FORM".equals(operation))
+                        android.util.Log.w("B3PaymentTrace","stage=TRANSPORT_ERROR operation="+operation);
                     try { reply.put("error", "NETWORK_OR_CONTRACT_ERROR"); } catch (Exception ignored2) {}
                 }
                 final String payload = reply.toString();
