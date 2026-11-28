@@ -933,6 +933,7 @@ function syncOrderSocket(entry){
   ['PENDING','ACCEPTED'].includes(opened.status)&&
   !['CLOSED','RESOLVED'].includes(opened.operationalConversationStatus)&&
   !b3ChatClosedByServer.has(opened.interactionId)&&
+  !b3TerminalChatIds.has(opened.interactionId)&&
   !window.B3OrderAvailability?.isCommunicationCloseConfirmed?.(opened.interactionId)&&
   !st.orders?.some(o=>o?.interactionId===opened.interactionId&&
    ['DELIVERED','CANCELLED'].includes(o.status));
@@ -1206,6 +1207,9 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
    return;
   }
   if(result.decision==='REJECTED'){
+   // The public Admin close contract has no AGENT_REJECTED reason.
+   // Never claim a client cancellation to close a rejection remotely.
+   finishTerminalOrderCommunication(entry.interactionId);
    if(entry.orderForm?.title==='VALIDACIÓN DE RECOJO'){
     pickupRequestError='La tienda seleccionada no tiene disponible el producto solicitado. Puedes elegir otra tienda para realizar tu pedido.';
     revealVerifiedResponse(api.readInteraction?.()||entry,'order','REJECTED');render();return;
@@ -2302,7 +2306,11 @@ async function refreshLiveTracking(){
    save();
    vibrateConfirmedOrderStage(notifiedStage);
    render();
-   if(delivered){if(chatOverlay)refreshChatTimeline();afterOrderDelivered(order);void closeDeliveredOrderCommunication(order)}
+   if(delivered){
+    finishTerminalOrderCommunication(order.interactionId);
+    afterOrderDelivered(order);
+    void closeDeliveredOrderCommunication(order);
+   }
   }
  }catch(error){
   nextDelay=error?.httpStatus===429?65000:15000;
@@ -2346,6 +2354,7 @@ async function closeDeliveredOrderCommunication(order){
  const entry=api?.readOrderInteraction?.(order.interactionId);
  if(!entry||entry.interactionId!==order.interactionId||!api.queueCommunicationClose||
     api.isCommunicationCloseConfirmed?.(order.interactionId))return;
+ finishTerminalOrderCommunication(order.interactionId);
  deliveryCloseInFlight.add(order.interactionId);
  try{
   // The agent's verified DELIVERED message is the delivery notice.
@@ -3817,10 +3826,23 @@ async function fetchOrderChatMessages(id){
 
 let b3ChatBusy=false;
 const b3ChatClosedByServer=new Set();
+const b3TerminalChatIds=new Set();
+// Keep the terminal chat readable, but stop its socket without touching
+// another order's currently active conversation.
+function finishTerminalOrderCommunication(interactionId){
+ if(!interactionId)return;
+ b3TerminalChatIds.add(interactionId);
+ const timer=b3ChatEventTimers.get(interactionId);
+ if(timer!==undefined){clearTimeout(timer);b3ChatEventTimers.delete(interactionId)}
+ b3ChatPendingRefresh.delete(interactionId);
+ if(chatOverlay&&chatEntry()?.interactionId===interactionId)refreshChatTimeline();
+ syncOrderSocket(window.B3OrderAvailability?.readInteraction?.());
+}
 function chatWritable(entry){
  if(!entry||entry.agentDecision!=='ACCEPTED'||entry.status!=='ACCEPTED'||
     !entry.interactionId||['CLOSED','RESOLVED'].includes(entry.operationalConversationStatus)||
     b3ChatClosedByServer.has(entry.interactionId)||
+    b3TerminalChatIds.has(entry.interactionId)||
     window.B3OrderAvailability?.isCommunicationCloseConfirmed?.(entry.interactionId))return false;
  const order=st.orders?.find(o=>o?.interactionId===entry.interactionId);
  return order?.status!=='DELIVERED'&&order?.status!=='CANCELLED';
