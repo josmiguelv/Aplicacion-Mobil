@@ -994,10 +994,16 @@
     try{
       const parsed=new URL(url);
       const match=parsed.pathname.match(/^\/api\/v1\/mobile\/payment-receipts\/images\/([0-9a-f-]{36})$/i);
-      if(parsed.protocol!=='https:'||parsed.username||parsed.password||parsed.search||parsed.hash||
-         !match||parsed.host.length<3||parsed.origin==='null')throw Error('INVALID_IMAGE_URL');
+      // The Administrator signs every receipt capability URL with ?s=<HMAC>.
+      // Reject unsigned or extra-parameter URLs; do NOT strip the signature.
+      const signed=parsed.searchParams;
+      if(parsed.protocol!=='https:'||parsed.username||parsed.password||parsed.hash||
+         parsed.port||parsed.hostname.length<4||parsed.origin==='null'||
+         signed.size!==1||!signed.has('s')||
+         !/^[0-9a-f]{64}$/i.test(signed.get('s')||'')||
+         !match)throw Error('INVALID_SIGNED_RECEIPT_URL');
       imageId=match[1];
-    }catch(_){/* Server response must contain a valid public HTTPS image URL. */}
+    }catch(_){/* Server response must contain a signed HTTPS receipt capability. */}
     if(![200,201].includes(status)||typeof url!=='string'||!imageId||
        String(response.data?.imageId||'').toLowerCase()!==imageId.toLowerCase()){
       const definitelyNotUploaded=status===429&&
