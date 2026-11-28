@@ -229,3 +229,70 @@ test('second FORM diagnostics preserve single-send, verified history and origina
  assert.match(src,/baselineIds:data\.agentMessages\.map\(m=>m\.id\)/)
  assert.match(src,/if\(TRAFFIC_OPS\.has\(action\.operation\)\&\&Number\(response\?\.status\)===429\)/)
 })
+
+test('historical automatic status reads cannot exhaust active agent decision capacity',async()=>{
+ const h=harness()
+ const begin=h.now()
+ for(let i=0;i<4;i++)await h.wait({operation:'INTERACTION_STATUS',background:true})
+ assert.equal(h.allowance({operation:'INTERACTION_STATUS',background:true}),4)
+ assert.equal(h.allowance(status),30)
+ assert.equal(h.allowance({operation:'INTERACTION_STATUS',wsWake:true}),36)
+ await h.wait(status)
+ await h.wait({operation:'INTERACTION_CREATE'})
+ await h.wait({operation:'INTERACTION_MESSAGE'})
+ assert.equal(h.now(),begin,'active order requests must continue while historical GETs use a lower cap')
+ assert.equal(h.readCalls(h.now()).length,7)
+})
+
+test('queued FORM outranks passive device registration and durable close replay',async()=>{
+ let releaseForm
+ const reply=new Promise(resolve=>{releaseForm=resolve})
+ const h=harness({manualTimers:true,responder:async action=>
+  action.operation==='INTERACTION_MESSAGE'?reply:{status:200,data:{}}})
+ const form=h.request({operation:'INTERACTION_MESSAGE'})
+ for(let i=0;i<8;i++)await Promise.resolve()
+ assert.deepEqual(h.requests,['INTERACTION_MESSAGE'])
+ const close=h.request({operation:'INTERACTION_COMMUNICATION_CLOSE',background:true})
+ const device=h.request({operation:'INTERACTION_DEVICE'})
+ for(let i=0;i<8;i++)await Promise.resolve()
+ assert.deepEqual(h.requests,['INTERACTION_MESSAGE'],'background calls must not overtake an in-flight form')
+ assert.ok(h.traffic.some(x=>x.operation==='INTERACTION_DEVICE'&&x.stage==='WAIT_FORM_PRIORITY'))
+ assert.ok(h.traffic.some(x=>x.operation==='INTERACTION_COMMUNICATION_CLOSE'&&x.stage==='WAIT_FORM_PRIORITY'))
+ releaseForm({status:200,data:{}})
+ await form
+ await h.advance(250)
+ const results=await Promise.all([close,device])
+ assert.equal(results[0].status,200)
+ assert.equal(results[1].status,200)
+ assert.equal(h.requests.length,3)
+ assert.equal(h.allowance({operation:'INTERACTION_COMMUNICATION_CLOSE',background:true}),7)
+})
+
+test('previous-order polling pauses during checkout, but manual My Orders refresh stays active',()=>{
+ const section=app.slice(app.indexOf('let trackingPollTimer=null'),
+  app.indexOf('function vibrateCartAddition()'))
+ assert.match(section,/function checkoutPrioritizesOrderSubmission\(\)/)
+ assert.match(section,/B3_CHECKOUT_PRIORITY_SCREENS\.has\(st\.stage\)/)
+ assert.match(section,/if\(checkoutPrioritizesOrderSubmission\(\)\)return null/)
+ for(const stage of ['cart','availability','payment','paymentProofPreview','paymentWaiting']){
+  assert.ok(section.includes("'"+stage+"'"),stage+' must pause previous-order polling')
+ }
+ assert.match(app,/async function refreshLiveTracking\(\{manual=false\}=\{\}\)/)
+ assert.match(app,/api\.readTrackingMessages\(entry,\{background\}\)/)
+ assert.match(app,/refreshLiveTracking\(\{manual:true\}\)/)
+ assert.match(src,/async function readTrackingMessages\(entry,\{background=false\}=\{\}\)/)
+ assert.match(src,/reason:item\.reason,background:true/)
+ assert.match(src,/let pendingFormPosts=0/)
+ assert.match(src,/if\(commercialPost\)pendingFormPosts--/)
+})
+
+test('payment waiting screen distinguishes queued/sending FORM from server ACK',()=>{
+ const section=app.slice(app.indexOf('function paymentWaiting(){'),
+  app.indexOf('function clearApprovedOrderBasket('))
+ assert.match(section,/const formSending=c\?\.status==='PREPARED'\|\|c\?\.status==='SENDING'/)
+ assert.match(section,/const formSent=c\?\.status==='SENT'/)
+ assert.match(section,/formSending\?'Enviando formulario'/)
+ assert.match(section,/formSent\?'Esperando confirmación del asesor'/)
+ assert.match(section,/Estamos enviando tu formulario a la sede/)
+ assert.match(java,/WAIT_FORM_PRIORITY/)
+})
