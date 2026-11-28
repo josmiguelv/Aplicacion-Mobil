@@ -4206,20 +4206,9 @@ function observeChatConversationState(interactionId,state){
  }
 }
 const b3ChatStatusInFlight=new Set();
-async function verifyChatStillOpen(entry){
- if(!chatWritable(entry))return false;
- try{
-  const result=await readVerifiedChatState(entry);
-  observeChatConversationState(entry.interactionId,result.conversationState);
-  // A closed or resolved state is terminal, and accepting a request alone
-  // never overrides that decision. A missing state is still protected by
-  // the authoritative server-side send endpoint.
-  return chatEntry()?.interactionId===entry.interactionId&&chatWritable(entry);
- }catch(error){
-  console.warn('[B3 chat] Could not verify conversation state',error?.message||'STATUS_UNAVAILABLE');
-  return false;
- }
-}
+// An unconfirmed customer message appears immediately but is never shown as
+// delivered until the server replies with a verified messageId.
+const b3ChatSending=new Map();
 async function sendChatTextFromOverlay(){
  if(b3ChatBusy||!chatOverlay)return;
  const input=chatOverlay.querySelector('#b3-chat-input');
@@ -4229,37 +4218,44 @@ async function sendChatTextFromOverlay(){
  if(!chatWritable(entry)||!text||text.length>2000)return;
  const id=entry.interactionId;
  b3ChatBusy=true;
+ b3ChatSending.set(id,{text,at:Date.now()});
  const send=chatOverlay.querySelector('[data-chat-send]');
- if(send)send.disabled=true;
  if(error)error.textContent='';
+ if(send)send.disabled=true;
+ refreshChatTimeline();
  try{
-  if(!await verifyChatStillOpen(entry)){
-   if(chatEntry()?.interactionId===id&&error?.isConnected)
-    error.textContent='No se pudo verificar que la conversación siga abierta. Intenta nuevamente.';
-   if(chatEntry()?.interactionId===id)refreshChatTimeline();
-   return;
-  }
-  // Approval may change while the authenticated state check is pending.
-  // Recheck the exact currently opened interaction immediately before sending.
+  // The Android client already has an authenticated ACCEPTED decision.
+  // The Admin POST endpoint checks session and conversation state itself;
+  // a redundant GET before every text message consumed a shared POST slot.
   const latest=chatEntry();
   if(latest?.interactionId!==id||!chatWritable(latest))return;
-  // New key for each independent customer message. No automatic retry on uncertainty.
+  // Never retry automatically. Every new customer message has its own key.
   const key=window.B3OrderAvailability.newChatMessageKey();
+  const started=performance.now();
+  b3FlowTrace('CHAT_SEND_START');
   await window.B3OrderAvailability.sendCustomerChatText(latest,text,key);
+  b3FlowTrace('CHAT_SEND_ACK',performance.now()-started);
   const sent=b3ChatSent.get(id)||[];
   sent.push({id:key,text,at:Date.now()});
   b3ChatSent.set(id,sent.slice(-40));
   saveConfirmedChatMessage(id,sent[sent.length-1]);
-  if(chatEntry()?.interactionId===id&&input?.isConnected){
+  if(chatEntry()?.interactionId===id&&input?.isConnected&&input.value.trim()===text)
    input.value='';
-   refreshChatTimeline();
-  }
  }catch(e){
+  b3FlowTrace('CHAT_SEND_FAILED');
   if(chatEntry()?.interactionId===id&&error?.isConnected)
-   error.textContent='No se confirmó el envío. Verifica el chat antes de reintentar.';
+   error.textContent=e?.httpStatus===429?
+    'Hay demasiadas consultas por ahora. Espera antes de intentar otro mensaje.':
+    e?.httpStatus===409?'El servidor no aceptó el mensaje. Se verificará el estado del chat.':
+    'No se confirmó el envío. Verifica el chat antes de reintentar.';
+  if(e?.httpStatus===409&&chatEntry()?.interactionId===id)
+   void fetchOrderChatMessages(id,{wsWake:true});
  }finally{
+  b3ChatSending.delete(id);
   b3ChatBusy=false;
-  if(send?.isConnected&&chatEntry()?.interactionId===id)send.disabled=!chatWritable(chatEntry());
+  if(chatEntry()?.interactionId===id)refreshChatTimeline();
+  if(send?.isConnected&&chatEntry()?.interactionId===id)
+   send.disabled=!chatWritable(chatEntry());
  }
 }
 function chatTranscript(){
@@ -4294,12 +4290,14 @@ function chatTranscript(){
   seenCustomer.add(msg.id);
   lines.push({kind:'customer',text:msg.text,time:msg.at,order:60});
  }
+ const pending=b3ChatSending.get(entry.interactionId);
+ if(pending)lines.push({kind:'sending',text:pending.text,time:pending.at,order:65});
  lines.sort((a,b)=>a.time-b.time||a.order-b.order);
  return lines.slice(-65).map(line=>{
    const date=new Date(line.time);
    const clock=Number.isFinite(date.getTime())?date.toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'}):'';
-   const who=line.kind==='customer'?'Tú':line.kind==='advisor'?'Asesor de la sede':line.kind==='live'?'En proceso':'Pollos B3 · Sistema';
-   return '<div class="b3-chat-line '+(line.kind==='customer'?'customer':line.kind==='advisor'?'advisor':line.kind==='live'?'live':'system')+'">'+
+   const who=line.kind==='customer'?'Tú':line.kind==='sending'?'Tú · Enviando…':line.kind==='advisor'?'Asesor de la sede':line.kind==='live'?'En proceso':'Pollos B3 · Sistema';
+   return '<div class="b3-chat-line '+(['customer','sending'].includes(line.kind)?'customer':line.kind==='advisor'?'advisor':line.kind==='live'?'live':'system')+(line.kind==='sending'?' b3-chat-pending':'')+'">'+
     '<div class="b3-chat-author">'+esc(who)+'<time>'+esc(clock)+'</time></div>'+
     '<p>'+esc(line.text)+'</p></div>';
  }).join('');
