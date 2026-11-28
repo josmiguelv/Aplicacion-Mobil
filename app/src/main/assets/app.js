@@ -3717,29 +3717,53 @@ function paymentOutcome(){
 }
 async function submitPaymentForm(){
 
- if(paymentFormBusy)return;
+ if(paymentFormBusy){b3FlowTrace('FORM2_DOUBLE_CLICK_IGNORED');return;}
+ const flowAt=performance.now();
+ b3FlowTrace('FORM2_CONFIRM_CLICK');
  const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
- if(!entry||!isPaymentFormReady())return toast('La solicitud no permite confirmar el pago.');
+ if(!entry||!isPaymentFormReady()){
+  b3FlowTrace('FORM2_NOT_READY');
+  return toast('La solicitud no permite confirmar el pago.');
+ }
  paymentFormBusy=true;paymentFormError='';render();
+ b3FlowTrace('FORM2_CLICK_TO_BUSY_RENDER',performance.now()-flowAt);
  try{
-  if(st.pay==='cash'){await api.preparePaymentConfirmation(entry,st.mode==='pickup'?pickupPaymentForm():paymentConfirmationForm());}else{
-  if(!receiptFileSelected&&!(entry.receiptUpload?.status==='UPLOADED'&&entry.receiptUpload?.imageUrl))
-   throw Error('Selecciona un comprobante antes de confirmar el pago.');
-  const uploaded=await api.uploadPaymentReceipt(entry);
-  if(typeof uploaded.imageUrl!=='string'||!/^https:\/\/[^\s<>"']+\/api\/v1\/mobile\/payment-receipts\/images\/[0-9a-f-]{36}$/i.test(uploaded.imageUrl))
-   throw Error('El Administrador no devolvió una URL HTTPS válida del comprobante.');
-  await api.preparePaymentConfirmation(api.readInteraction(),st.mode==='pickup'?pickupPaymentForm(uploaded.imageUrl):paymentConfirmationForm(uploaded.imageUrl));}
+  if(st.pay==='cash'){
+   b3FlowTrace('FORM2_CASH_NO_RECEIPT');
+   const prepareAt=performance.now();
+   b3FlowTrace('FORM2_PREPARE_START');
+   await api.preparePaymentConfirmation(entry,st.mode==='pickup'?pickupPaymentForm():paymentConfirmationForm());
+   b3FlowTrace('FORM2_PREPARE_DONE',performance.now()-prepareAt);
+  }else{
+   if(!receiptFileSelected&&!(entry.receiptUpload?.status==='UPLOADED'&&entry.receiptUpload?.imageUrl))
+    throw Error('Selecciona un comprobante antes de confirmar el pago.');
+   const receiptAt=performance.now();
+   b3FlowTrace('FORM2_RECEIPT_UPLOAD_START');
+   const uploaded=await api.uploadPaymentReceipt(entry);
+   b3FlowTrace('FORM2_RECEIPT_UPLOAD_DONE',performance.now()-receiptAt);
+   if(typeof uploaded.imageUrl!=='string'||!/^https:\/\/[^\s<>"']+\/api\/v1\/mobile\/payment-receipts\/images\/[0-9a-f-]{36}$/i.test(uploaded.imageUrl))
+    throw Error('El Administrador no devolvió una URL HTTPS válida del comprobante.');
+   const prepareAt=performance.now();
+   b3FlowTrace('FORM2_PREPARE_START');
+   await api.preparePaymentConfirmation(api.readInteraction(),st.mode==='pickup'?pickupPaymentForm(uploaded.imageUrl):paymentConfirmationForm(uploaded.imageUrl));
+   b3FlowTrace('FORM2_PREPARE_DONE',performance.now()-prepareAt);
+  }
+  const screenAt=performance.now();
   screen('paymentWaiting');
+  b3FlowTrace('FORM2_WAIT_SCREEN_RENDERED',performance.now()-screenAt);
+  b3FlowTrace('FORM2_CLICK_TO_POST_READY',performance.now()-flowAt);
   b3FlowTrace('PAYMENT_FORM_SEND_START');
   const paymentSendAt=performance.now();
   await api.sendPaymentConfirmation(api.readInteraction());
   b3FlowTrace('PAYMENT_FORM_SEND_TO_ACK',performance.now()-paymentSendAt);
+  b3FlowTrace('FORM2_CLICK_TO_ACK',performance.now()-flowAt);
   b3ConversationMark(entry.interactionId,'paymentFormAck');
   if(st.stage==='paymentWaiting')render();
   // The second FORM stays inside the same WSS conversation subscription.
   syncOrderSocket(api.readInteraction());
   schedulePaymentDecisionPoll(1000);
  }catch(error){
+  b3FlowTrace('FORM2_SUBMIT_FAILED',performance.now()-flowAt);
   paymentFormError=String(error?.message||'No se pudo confirmar el envío del formulario');
   const confirmation=api.readInteraction()?.paymentConfirmation;
   // A local validation rejection cannot have reached HTTP. Keep the user on
