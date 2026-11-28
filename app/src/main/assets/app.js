@@ -3784,6 +3784,7 @@ function readVerifiedChatState(entry){
  return shared;
 }
 async function fetchOrderChatMessages(id){
+ const api=window.B3OrderAvailability;
  const entry=chatEntry();
  if(entry?.interactionId!==id)return;
  if(b3ChatStatusInFlight.has(id)){b3ChatPendingRefresh.add(id);return}
@@ -3869,9 +3870,13 @@ async function sendChatTextFromOverlay(){
    if(chatEntry()?.interactionId===id)refreshChatTimeline();
    return;
   }
+  // Approval may change while the authenticated state check is pending.
+  // Recheck the exact currently opened interaction immediately before sending.
+  const latest=chatEntry();
+  if(latest?.interactionId!==id||!chatWritable(latest))return;
   // New key for each independent customer message. No automatic retry on uncertainty.
   const key=window.B3OrderAvailability.newChatMessageKey();
-  await window.B3OrderAvailability.sendCustomerChatText(entry,text,key);
+  await window.B3OrderAvailability.sendCustomerChatText(latest,text,key);
   const sent=b3ChatSent.get(id)||[];
   sent.push({id:key,text,at:Date.now()});
   b3ChatSent.set(id,sent.slice(-40));
@@ -3966,7 +3971,7 @@ function refreshChatTimeline(){
  const composer=chatOverlay.querySelector('#b3-chat-composer');
  if(composer)composer.hidden=false;
  const input=chatOverlay.querySelector('#b3-chat-input');
- if(input)input.disabled=!writable;
+ if(input){input.disabled=!writable;input.readOnly=!writable}
  const send=chatOverlay.querySelector('[data-chat-send]');
  if(send)send.disabled=!writable||b3ChatBusy;
  const locked=chatOverlay.querySelector('#b3-chat-locked');
@@ -4033,7 +4038,7 @@ function chat(){
   '<div id="b3-chat-history" class="chat-messages b3-chat-history" role="log" aria-label="Historial de la solicitud">'+chatTranscript()+'</div>'+
   (open?'<button type="button" class="outline full b3-chat-return" data-checkout-return="1">Ver estado de mi solicitud</button>':'')+
   '<form id="b3-chat-composer"><label for="b3-chat-input">Escribe al asesor</label><div class="b3-chat-compose-row"><input id="b3-chat-input" maxlength="2000" autocomplete="off" placeholder="Escribe tu mensaje" aria-label="Mensaje para el asesor" '+(chatWritable(entry)?'':'disabled')+'><button type="submit" data-chat-send="1" '+(chatWritable(entry)?'':'disabled')+'>Enviar</button></div><small id="b3-chat-error" role="alert"></small></form>'+
-  '<div id="b3-chat-locked" class="b3-chat-readonly" '+(chatWritable(entry)?'hidden':'')+'>'+ic('info',17)+' <span>'+(entry?.agentDecision==='ACCEPTED'?'La comunicación está cerrada o el pedido terminó.':'Solo puedes consultar el historial. Podrás enviar mensajes cuando la sede acepte el pedido.')+'</span></div>'+
+  '<div id="b3-chat-locked" class="b3-chat-readonly" '+(chatWritable(entry)?'hidden':'')+'>'+ic('info',17)+' <span>'+(entry?.agentDecision==='ACCEPTED'&&entry.status==='ACCEPTED'?'La comunicación está cerrada o el pedido terminó.':'Chat en modo lectura. Podrás escribir cuando la sede acepte el pedido.')+'</span></div>'+
  '</div>';
 }
 function about(){return `<div class="page about b3-about-new">${heading('Sobre la app','app')}
