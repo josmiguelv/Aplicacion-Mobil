@@ -3836,7 +3836,7 @@ async function submitPaymentForm(){
    b3FlowTrace('FORM2_RECEIPT_UPLOAD_START');
    const uploaded=await api.uploadPaymentReceipt(entry);
    b3FlowTrace('FORM2_RECEIPT_UPLOAD_DONE',performance.now()-receiptAt);
-   if(typeof uploaded.imageUrl!=='string'||!/^https:\/\/[^\s<>"']+\/api\/v1\/mobile\/payment-receipts\/images\/[0-9a-f-]{36}$/i.test(uploaded.imageUrl))
+   if(typeof uploaded.imageUrl!=='string'||!/^https:\/\/[^\s<>"']+\/api\/v1\/mobile\/payment-receipts\/images\/[0-9a-f-]{36}\?s=[0-9a-f]{64}$/i.test(uploaded.imageUrl))
     throw Error('El Administrador no devolvió una URL HTTPS válida del comprobante.');
    const prepareAt=performance.now();
    b3FlowTrace('FORM2_PREPARE_START');
