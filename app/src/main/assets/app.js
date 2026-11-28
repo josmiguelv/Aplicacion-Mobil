@@ -925,7 +925,9 @@ window.addEventListener('b3-order-status-event',event=>{
  // Payment is another FORM in this same chat, not a second conversation.
  if(entry.paymentConfirmation?.status==='SENT'){
   b3FlowTrace('PAYMENT_WS_HINT');
-  schedulePaymentDecisionPoll(1000);
+  // This event already indicates a chat update. Read the verified reply
+  // promptly rather than adding an artificial one-second wait.
+  schedulePaymentDecisionPoll(150,true);
   return;
  }
  if(entry.agentDecision==='ACCEPTED'||entry.agentDecision==='REJECTED')return;
@@ -958,7 +960,7 @@ window.addEventListener('b3-order-status-event',event=>{
   // A real event immediately following the initial SYNC_REQUIRED must
   // never be silently discarded by the deduplication interval.
   const elapsed=performance.now()-b3WsLastCheckAt;
-  const defer=elapsed<1200?1200-elapsed:0;
+  const defer=elapsed<300?300-elapsed:0;
   setTimeout(()=>{
    const latest=window.B3OrderAvailability?.readInteraction?.();
    if(latest?.interactionId!==payload.interactionId||
@@ -3702,11 +3704,12 @@ async function submitPaymentForm(){
   if(['paymentProofPreview','paymentWaiting'].includes(st.stage))render();
  }
 }
-function schedulePaymentDecisionPoll(delay=8500){
+function schedulePaymentDecisionPoll(delay=8500,wsWake=false){
  if(paymentDecisionTimer!==null)clearTimeout(paymentDecisionTimer);
  paymentDecisionTimer=null;
  if(paymentDecisionBusy||window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation?.status!=='SENT')return;
- paymentDecisionTimer=setTimeout(()=>{paymentDecisionTimer=null;void pollPaymentDecision()},Math.max(1000,delay));
+ paymentDecisionTimer=setTimeout(()=>{paymentDecisionTimer=null;void pollPaymentDecision()},
+  Math.max(wsWake?100:1000,delay));
 }
 async function pollPaymentDecision(){
  if(paymentDecisionBusy)return;
