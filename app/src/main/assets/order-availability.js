@@ -787,6 +787,12 @@
     const identity=entry.interactionId+':'+entry.idempotencyKey;
     const pending=statusReadsInFlight.get(identity);
     if(pending){
+      // An explicit My Orders refresh or live decision must promote a queued
+      // background tracking GET without issuing a second network request.
+      if(!background&&pending.action.background===true){
+        pending.action.background=false;
+        traceOrder('STATUS_PRIORITY_PROMOTED');
+      }
       // Promote the same queued GET instead of waiting behind a stale
       // background read or issuing a duplicate request on a WebSocket hint.
       if(wsWake&&pending.action.wsWake!==true){
