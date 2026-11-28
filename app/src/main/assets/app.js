@@ -882,11 +882,32 @@ let b3WsWakeAt=0;
 let b3WsLastCheckAt=Number.NEGATIVE_INFINITY;
 let b3WsConnectionState='UNKNOWN';
 let b3PendingVerifiedApproval=null;
+// In-memory monotonic milestones. Diagnostics never contain message or identity.
+const b3ConversationTimings=new Map();
+function b3ConversationMark(id,stage){
+ if(!id)return;
+ const data=b3ConversationTimings.get(id)||{};
+ data[stage]=performance.now();
+ b3ConversationTimings.set(id,data);
+ if(b3ConversationTimings.size>20)b3ConversationTimings.delete(b3ConversationTimings.keys().next().value);
+}
+function b3ConversationElapsed(id,stage){
+ const mark=b3ConversationTimings.get(id)?.[stage];
+ return Number.isFinite(mark)?Math.max(0,performance.now()-mark):0;
+}
 window.addEventListener('b3-order-ws-health',event=>{
  const state=event?.detail?.state;
  if(['OPEN','CLOSED','FAILED','REJECTED'].includes(state)){
   b3WsConnectionState=state;
   console.info('[B3 WSS]',state,Number(event.detail.httpStatus)||0);
+  b3FlowTrace('WS_STATE_'+state);
+  if(state==='OPEN'){
+   const entry=window.B3OrderAvailability?.readInteraction?.();
+   if(entry?.interactionId){
+    b3FlowTrace('WS_SUBSCRIBE_TO_OPEN',b3ConversationElapsed(entry.interactionId,'wsSubscribed'));
+    b3ConversationMark(entry.interactionId,'wsOpened');
+   }
+  }
   // The native socket is only a notification channel. When unavailable,
   // retain faster HTTP recovery without making HTTP the normal chat driver.
   const pending=window.B3OrderAvailability?.readInteraction?.();
@@ -901,6 +922,8 @@ window.addEventListener('b3-order-status-event',event=>{
  if(!payload||!['INTERACTION_UPDATED','INTERACTION_SYNC_REQUIRED'].includes(payload.type)||
     typeof payload.interactionId!=='string')return;
  console.info('[B3 order timing] ws_hint',payload.type);
+ b3FlowTrace(payload.type==='INTERACTION_UPDATED'?'WS_EVENT_UPDATED':'WS_EVENT_SYNC');
+ b3ConversationMark(payload.interactionId,'wsEvent');
  // WSS is a notification, not message content. Fetch verified history
  // for exactly the currently opened order's interaction.
  if(chatOverlay&&chatEntry()?.interactionId===payload.interactionId){
@@ -926,6 +949,8 @@ window.addEventListener('b3-order-status-event',event=>{
  // Payment is another FORM in this same chat, not a second conversation.
  if(entry.paymentConfirmation?.status==='SENT'){
   b3FlowTrace('PAYMENT_WS_HINT');
+  b3FlowTrace('PAYMENT_FORM_ACK_TO_EVENT',
+   b3ConversationElapsed(entry.interactionId,'paymentFormAck'));
   // This event already indicates a chat update. Read the verified reply
   // promptly rather than adding an artificial one-second wait.
   schedulePaymentDecisionPoll(150,true);
@@ -969,6 +994,7 @@ window.addEventListener('b3-order-status-event',event=>{
       latest.agentDecision==='ACCEPTED'||latest.agentDecision==='REJECTED')return;
    if(agentDecisionPolling){b3OrderEventWakeQueued=true;return}
    b3WsLastCheckAt=performance.now();
+   b3FlowTrace('FIRST_WS_EVENT_TO_CHECK',b3ConversationElapsed(payload.interactionId,'wsEvent'));
    stopAgentDecisionPoll();
    void pollAgentDecision(true);
   },defer);
@@ -1017,6 +1043,10 @@ function syncOrderSocket(entry){
  const identity=eligible?[selected.interactionId,selected.idempotencyKey,selected.body.storeId].join(':'):'';
  if(identity===b3OrderSocketSubscription)return;
  b3OrderSocketSubscription=identity;
+ if(eligible){
+  b3FlowTrace('WS_SUBSCRIBE_REQUEST');
+  b3ConversationMark(selected.interactionId,'wsSubscribed');
+ }
  if(!eligible){
   b3WsConnectionState='CLOSED';
   bridge.unsubscribeOrderEvents?.();return;
@@ -1086,6 +1116,7 @@ function ensureFormDelivery(entry){
  }
  const started=performance.now(),interactionId=entry.interactionId;
  b3FlowTrace('FORM_TASK_SCHEDULED');
+ b3ConversationMark(interactionId,'formStarted');
  formDeliveryPending=Promise.resolve().then(()=>{
    b3FlowTrace('FORM_TASK_STARTED',performance.now()-started);
    return window.B3OrderAvailability.sendInteractionMessage(entry);
@@ -1100,6 +1131,8 @@ function ensureFormDelivery(entry){
    formDeliveryPending=null;
    const current=window.B3OrderAvailability?.readInteraction?.();
    if(current?.interactionId===interactionId&&current.messageDelivered===true){
+    b3FlowTrace('FIRST_FORM_TASK_TO_ACK',b3ConversationElapsed(interactionId,'formStarted'));
+    b3ConversationMark(interactionId,'formAck');
     // Push registration must not consume the request budget before the FORM.
     // It remains asynchronous and idempotent after the FORM acknowledgement.
     setTimeout(()=>window.AndroidBridge?.requestPersonalPushToken?.(),5000);
@@ -1205,6 +1238,7 @@ async function completeAcceptedQuote(entry){
  // Do not leave the tracking chat covering the payment choices after acceptance.
  closeChatOverlay();
  screen('payment');
+ b3FlowTrace('FIRST_ACCEPT_TO_PAYMENT',b3ConversationElapsed(entry.interactionId,'firstAccepted'));
  b3FlowTrace('FIRST_PAYMENT_SCREEN',performance.now()-transitionStarted);
  b3OrderTiming('first_approval_to_payment_screen',transitionStarted);
  showOrderAcceptedOnce(entry);
@@ -1285,6 +1319,8 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
    return;
   }
   const pollStarted=performance.now();
+  b3FlowTrace(wsWake?'FIRST_VERIFY_WSS_START':'FIRST_VERIFY_FALLBACK_START',
+   b3ConversationElapsed(entry.interactionId,'formAck'));
   let result;
   try{result=await api.pollInteraction(entry,{wsWake,verifiedStatus})}
   finally{
@@ -1309,6 +1345,10 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
   }
   if(result.decision==='ACCEPTED'){
    b3FlowTrace('FIRST_ACCEPT_VERIFIED');
+   b3FlowTrace('FIRST_FORM_ACK_TO_ACCEPT',b3ConversationElapsed(entry.interactionId,'formAck'));
+   if(wsWake)b3FlowTrace('FIRST_WS_EVENT_TO_ACCEPT',
+    b3ConversationElapsed(entry.interactionId,'wsEvent'));
+   b3ConversationMark(entry.interactionId,'firstAccepted');
    const updated=api.readInteraction?.()||entry;
    if(updated.orderForm?.title==='VALIDACIÓN DE RECOJO'){
     if(updated.messageDelivered===true){revealVerifiedResponse(updated,'order','ACCEPTED');completeAcceptedPickup(updated);}
@@ -1323,6 +1363,8 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
    return;
   }
   if(result.decision==='REJECTED'){
+   b3FlowTrace('FIRST_REJECT_VERIFIED');
+   b3FlowTrace('FIRST_FORM_ACK_TO_REJECT',b3ConversationElapsed(entry.interactionId,'formAck'));
    // The public Admin close contract has no AGENT_REJECTED reason.
    // Never claim a client cancellation to close a rejection remotely.
    finishTerminalOrderCommunication(entry.interactionId);
@@ -3687,7 +3729,11 @@ async function submitPaymentForm(){
    throw Error('El Administrador no devolvió una URL HTTPS válida del comprobante.');
   await api.preparePaymentConfirmation(api.readInteraction(),st.mode==='pickup'?pickupPaymentForm(uploaded.imageUrl):paymentConfirmationForm(uploaded.imageUrl));}
   screen('paymentWaiting');
+  b3FlowTrace('PAYMENT_FORM_SEND_START');
+  const paymentSendAt=performance.now();
   await api.sendPaymentConfirmation(api.readInteraction());
+  b3FlowTrace('PAYMENT_FORM_SEND_TO_ACK',performance.now()-paymentSendAt);
+  b3ConversationMark(entry.interactionId,'paymentFormAck');
   if(st.stage==='paymentWaiting')render();
   // The second FORM stays inside the same WSS conversation subscription.
   syncOrderSocket(api.readInteraction());
@@ -3719,10 +3765,14 @@ async function pollPaymentDecision(){
  paymentDecisionBusy=true;let delay=8500;
  try{
   const started=performance.now();
+  b3FlowTrace('PAYMENT_VERIFY_START',
+   b3ConversationElapsed(entry.interactionId,'paymentFormAck'));
   const result=await api.pollPaymentConfirmation(entry);
   b3FlowTrace('PAYMENT_CHAT_STATUS_VERIFIED',performance.now()-started);
   b3OrderTiming('payment_status',started);
   if(['ACCEPTED','REJECTED'].includes(result.decision)){
+   b3FlowTrace(result.decision==='ACCEPTED'?'PAYMENT_ACCEPT_VERIFIED':'PAYMENT_REJECT_VERIFIED',
+    b3ConversationElapsed(entry.interactionId,'paymentFormAck'));
    const current=api.readInteraction?.();
    if(current?.interactionId!==entry.interactionId)return;
    if(result.decision==='ACCEPTED'){
