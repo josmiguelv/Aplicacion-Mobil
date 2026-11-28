@@ -880,11 +880,19 @@ function interactionMatchesCart(entry,address,district){
 let b3OrderEventWakeQueued=false;
 let b3WsWakeAt=0;
 let b3WsLastCheckAt=0;
+let b3WsConnectionState='UNKNOWN';
 let b3PendingVerifiedApproval=null;
 window.addEventListener('b3-order-ws-health',event=>{
  const state=event?.detail?.state;
- if(['OPEN','CLOSED','FAILED','REJECTED'].includes(state))
+ if(['OPEN','CLOSED','FAILED','REJECTED'].includes(state)){
+  b3WsConnectionState=state;
   console.info('[B3 WSS]',state,Number(event.detail.httpStatus)||0);
+  // The native socket is only a notification channel. When unavailable,
+  // retain faster HTTP recovery without making HTTP the normal chat driver.
+  const pending=window.B3OrderAvailability?.readInteraction?.();
+  if(state!=='OPEN'&&pending?.status==='PENDING'&&pending.agentDecision!=='ACCEPTED'&&
+     !agentDecisionPolling)scheduleAgentDecisionPoll(6500);
+ }
 });
 const b3ChatEventTimers=new Map();
 window.addEventListener('b3-order-status-event',event=>{
@@ -917,11 +925,21 @@ window.addEventListener('b3-order-status-event',event=>{
   if(current?.interactionId!==payload.interactionId||
      current.agentDecision==='ACCEPTED'||current.agentDecision==='REJECTED')return;
   if(agentDecisionPolling){b3OrderEventWakeQueued=true;return}
-  if(performance.now()-b3WsLastCheckAt<1200)return;
-  b3WsLastCheckAt=performance.now();
-  stopAgentDecisionPoll();
-  void pollAgentDecision(true);
- },150);
+  // A real event immediately following the initial SYNC_REQUIRED must
+  // never be silently discarded by the deduplication interval.
+  const elapsed=performance.now()-b3WsLastCheckAt;
+  const defer=elapsed<1200?1200-elapsed:0;
+  setTimeout(()=>{
+   const latest=window.B3OrderAvailability?.readInteraction?.();
+   if(latest?.interactionId!==payload.interactionId||
+      !['PENDING','ACCEPTED'].includes(latest.status)||
+      latest.agentDecision==='ACCEPTED'||latest.agentDecision==='REJECTED')return;
+   if(agentDecisionPolling){b3OrderEventWakeQueued=true;return}
+   b3WsLastCheckAt=performance.now();
+   stopAgentDecisionPoll();
+   void pollAgentDecision(true);
+  },defer);
+ },40);
 });
 let b3OrderSocketSubscription='';
 function syncOrderSocket(entry){
@@ -939,7 +957,13 @@ function syncOrderSocket(entry){
   !window.B3OrderAvailability?.isCommunicationCloseConfirmed?.(opened.interactionId)&&
   !st.orders?.some(o=>o?.interactionId===opened.interactionId&&
    ['DELIVERED','CANCELLED'].includes(o.status));
- const selected=openedEligible?opened:entry;
+ // The live first FORM always owns the single order socket until the
+ // commercial approval arrives. A historical chat must not steal its WSS.
+ const awaitingFirstDecision=entry?.interactionId&&
+  ['PENDING','SUBMITTING'].includes(entry.status)&&
+  entry.agentDecision!=='ACCEPTED'&&entry.agentDecision!=='REJECTED'&&
+  !b3TerminalChatIds.has(entry.interactionId);
+ const selected=awaitingFirstDecision?entry:openedEligible?opened:entry;
  const eligible=selected?.interactionId&&selected?.idempotencyKey&&
   selected?.body?.appId&&selected?.body?.storeId&&
   !b3TerminalChatIds.has(selected.interactionId)&&
@@ -972,16 +996,18 @@ function agentStatusPollDelay(delay=6000,entry=null){
   b3InitialApprovalReads.set(entry.interactionId,1);
   return 1200;
  }
- // One additional prompt read after the first check, then fall back to
- // the conservative interval. This counter is advanced only by the scheduler,
- // never a second time in the polling finally block.
+ // One additional prompt read to cover initial connection establishment.
+ // After that, WSS triggers verification; HTTP timer is recovery only.
  if(entry?.interactionId&&entry.messageDelivered===true&&
     entry.agentDecision!=='ACCEPTED'&&entry.agentDecision!=='REJECTED'&&
     entry.status==='PENDING'&&b3InitialApprovalReads.get(entry.interactionId)===1){
   b3InitialApprovalReads.set(entry.interactionId,2);
   return 3500;
  }
- return Math.max(10500,Number.isFinite(delay)?delay:10500);
+ // Do not generate a continuous series of GETs when WSS is healthy.
+ // On a failed/disconnected WSS, recover via HTTP within ~7 seconds.
+ return b3WsConnectionState==='OPEN'?22000:
+  Math.max(6500,Math.min(8500,Number.isFinite(delay)?delay:8500));
 }
 function b3OrderTiming(stage,started){
  // Solo etapa y duracion: nunca identificadores, telefonos ni direcciones.
