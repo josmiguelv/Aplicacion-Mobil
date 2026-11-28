@@ -149,6 +149,15 @@
     if(!['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM'].includes(action.operation))return;
     traceOrder(action.operation+'_'+stage,elapsed);
   }
+  // Native diagnostics accept only fixed operation/event enums and numeric
+  // counts/durations. Never include message text, customer data or IDs.
+  function traceTraffic(action,event,used,metricMs){
+    try{
+      root.AndroidBridge?.orderTrafficDiagnostic?.(action.operation,event,
+        Math.max(0,Math.min(20,Math.trunc(Number(used)||0))),
+        Math.max(0,Math.min(300000,Math.round(Number(metricMs)||0))));
+    }catch(_){}
+  }
   async function waitForTrafficBudget(action){
     if(!TRAFFIC_OPS.has(action.operation))return;
     const statusRead=action.operation==='INTERACTION_STATUS';
@@ -163,10 +172,16 @@
       const next=Math.max(blockedUntil,rows.length>=allowance?rows[0]+61000:now);
       if(next<=now){
         rows.push(now);root.localStorage.setItem(TRAFFIC_KEY,JSON.stringify(rows));
-        traceNetwork(action,'BUDGET_EXIT',Date.now()-budgetStart);
+        const waitedMs=Date.now()-budgetStart;
+        traceTraffic(action,'ADMITTED',rows.length,waitedMs);
+        traceNetwork(action,'BUDGET_EXIT',waitedMs);
         return;
       }
       if(next!==lastBlockedUntil||allowance!==lastAllowance){
+        const reason=blockedUntil>now?'WAIT_SERVER429':
+          rows.length>=10?'WAIT_SHARED':'WAIT_RESERVED';
+        // metricMs is estimated remaining wait here; ADMITTED is actual wait.
+        traceTraffic(action,reason,rows.length,next-now);
         traceNetwork(action,'BUDGET_BLOCKED',next-now);
         lastBlockedUntil=next;lastAllowance=allowance;
       }
@@ -178,8 +193,11 @@
       if(['INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation)){
         const current=readInteraction();
         if(!current||current.interactionId!==action.interactionId||
-           Date.parse(current.paymentExpiresAt||'')<=Date.now())
+           Date.parse(current.paymentExpiresAt||'')<=Date.now()){
+          traceTraffic(action,'PAYMENT_EXPIRED',recentInteractionCalls().length,
+            Date.now()-budgetStart);
           throw Error('El plazo de pago terminó durante la espera. No se enviará el comprobante.');
+        }
       }
     }
   }
@@ -199,8 +217,10 @@
       traceNetwork(action,'HTTP_DONE',Date.now()-sentAt);
       if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM'].includes(action.operation))
         traceOrder('RESPONSE_HTTP_'+(Number(response?.status)||0));
-      if(TRAFFIC_OPS.has(action.operation)&&Number(response?.status)===429)
+      if(TRAFFIC_OPS.has(action.operation)&&Number(response?.status)===429){
         blockedUntil=Math.max(blockedUntil,Date.now()+61000);
+        traceTraffic(action,'HTTP_429',recentInteractionCalls().length,61000);
+      }
       console.info('[B3 order timing] http',action.operation,Number(response?.status)||0,(Date.now()-sentAt)+'ms');
       return response;
     }catch(error){
@@ -630,12 +650,16 @@
     formTrace('JS_BUILD',messageBody.form.fields.length,0,'FORM');
     traceOrder('FORM_PAYLOAD_READY');
     let response;
+    const formSendAt=Date.now();
     try{
       traceOrder('FORM_POST_REQUEST');
+      traceOrder('FORM1_SEND_ATTEMPT');
       response=await nativeRequest({operation:'INTERACTION_MESSAGE',
         interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
         idempotencyKey:entry.messageIdempotencyKey,body:messageBody});
+      traceOrder('FORM1_SEND_TO_ACK',Date.now()-formSendAt);
     }catch(error){
+      traceOrder('FORM1_SEND_FAILED',Date.now()-formSendAt);
       // Timeout / transport failures could happen after the server accepted FORM.
       if(['TIMEOUT','NETWORK_OR_CONTRACT_ERROR','CONNECTION_FAILED','REDIRECT_BLOCKED'].includes(error?.code)){
         entry.messageDeliveryUncertain=true;persistInteraction(entry);
@@ -1032,6 +1056,8 @@
       throw Error('El plazo de pago termino.');
     confirmation.status='SENDING';persistInteraction(entry);
     let response;
+    const formSendAt=Date.now();
+    traceOrder('FORM2_SEND_ATTEMPT');
     try {
       const pickup=entry.orderForm?.title==='VALIDACIÓN DE RECOJO';
       const cash=/^PAGO (AL RECIBIR|DE RESERVA - EFECTIVO)$/.test(confirmation.form.form.title);
@@ -1039,7 +1065,9 @@
         interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
         idempotencyKey:confirmation.messageKey,
         body:{appId:entry.body.appId,storeId:entry.body.storeId,...((pickup||cash)?{type:'FORM'}:{}),form:confirmation.form.form}});
+      traceOrder('FORM2_SEND_TO_ACK',Date.now()-formSendAt);
     }catch(error){
+      traceOrder('FORM2_SEND_FAILED',Date.now()-formSendAt);
       // Native contract rejection happens BEFORE the HTTP request. It is safe
       // to correct the APK and retry the same FORM with its original message key.
       // Network errors remain UNCERTAIN: never resend without confirmation.
