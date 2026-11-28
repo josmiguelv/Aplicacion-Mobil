@@ -1068,8 +1068,8 @@ const b3InitialApprovalReads=new Map();
 function agentStatusPollDelay(delay=6000,entry=null){
  // Accepted products need only local quote completion, not another status GET.
  if(entry?.agentDecision==='ACCEPTED'&&entry.messageDelivered===true)return 100;
- // First check promptly after the ticket is delivered. Subsequent reads are
- // spaced to avoid exhausting the shared 10-per-minute Admin request counter.
+ // First check promptly after ticket delivery; subsequent authenticated
+ // decision reads use the server's higher GET limit, not the POST-only ceiling.
  if(entry?.interactionId&&entry.messageDelivered===true&&
     entry.agentDecision!=='ACCEPTED'&&entry.status==='PENDING'&&
     firstStatusCheckInteractionId!==entry.interactionId){
@@ -1085,10 +1085,11 @@ function agentStatusPollDelay(delay=6000,entry=null){
   b3InitialApprovalReads.set(entry.interactionId,2);
   return 3500;
  }
- // Do not generate a continuous series of GETs when WSS is healthy.
- // On a failed/disconnected WSS, recover via HTTP within ~7 seconds.
- return b3WsConnectionState==='OPEN'?22000:
-  Math.max(6500,Math.min(8500,Number.isFinite(delay)?delay:8500));
+ // WSS notifications may be unavailable even while the socket reports OPEN.
+ // Recovery GET must not wait 22 seconds for an agent's chat acceptance.
+ // 5.5s fallback is sparse relative to the server's 60/min GET ceiling.
+ return b3WsConnectionState==='OPEN'?5500:
+  Math.max(5000,Math.min(6500,Number.isFinite(delay)?delay:6500));
 }
 function b3OrderTiming(stage,started){
  // Solo etapa y duracion: nunca identificadores, telefonos ni direcciones.
@@ -3752,7 +3753,7 @@ async function submitPaymentForm(){
  }
 }
 let paymentWsWakeQueued=false;
-function schedulePaymentDecisionPoll(delay=8500,wsWake=false){
+function schedulePaymentDecisionPoll(delay=4500,wsWake=false){
  if(paymentDecisionTimer!==null)clearTimeout(paymentDecisionTimer);
  paymentDecisionTimer=null;
  if(window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation?.status!=='SENT')return;
@@ -3778,7 +3779,7 @@ async function pollPaymentDecision(wsWake=false){
 }
  const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
  if(entry?.paymentConfirmation?.status!=='SENT')return;
- paymentDecisionBusy=true;let delay=8500;
+ paymentDecisionBusy=true;let delay=4500;
  try{
   const started=performance.now();
   b3FlowTrace('PAYMENT_VERIFY_START',
@@ -3803,7 +3804,7 @@ async function pollPaymentDecision(wsWake=false){
   }
  }catch(error){
   b3FlowTrace('PAYMENT_VERIFY_FAILED');
-  delay=error?.httpStatus===429?65000:8000;
+  delay=error?.httpStatus===429?65000:5000;
   paymentFormError='No pudimos actualizar la respuesta. La solicitud sigue registrada.';
   if(st.stage==='paymentWaiting')render();
  }finally{
