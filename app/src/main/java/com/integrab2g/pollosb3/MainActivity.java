@@ -312,6 +312,10 @@ public class MainActivity extends Activity {
     private String orderWsInteraction = "", orderWsApp = "", orderWsStore = "", orderWsKey = "";
     private static final String ORDER_UUID = "(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     private void emitOrderSocketEvent(String type,String interactionId,String eventId){
+        // Socket timing without any conversation UUID, event ID, or payload.
+        android.util.Log.i("B3OrderTrace","t="+android.os.SystemClock.elapsedRealtime()+
+            " stage="+("INTERACTION_UPDATED".equals(type)?"B3_WSS_NATIVE_EVENT_UPDATED":"B3_WSS_NATIVE_EVENT_SYNC")+
+            " elapsedMs=0");
         if(web==null)return;
         try{
             JSONObject data=new JSONObject();
@@ -344,6 +348,8 @@ public class MainActivity extends Activity {
     }
     private void openOrderSocket(){
         if(!orderSocketForeground||orderWsInteraction.isEmpty()||orderSocket!=null)return;
+        final long socketOpeningAt=android.os.SystemClock.elapsedRealtime();
+        android.util.Log.i("B3OrderTrace","t="+socketOpeningAt+" stage=B3_WSS_NATIVE_CONNECT_START elapsedMs=0");
         final int generation=++orderSocketGeneration;
         final String id=orderWsInteraction;
         final String identity=orderWsInteraction+":"+orderWsStore+":"+orderWsApp;
@@ -363,6 +369,9 @@ public class MainActivity extends Activity {
                     runOnUiThread(()->{
                         if(generation!=orderSocketGeneration)return;
                         orderSocketFailures=0;
+                        android.util.Log.i("B3OrderTrace","t="+android.os.SystemClock.elapsedRealtime()+
+                            " stage=B3_WSS_NATIVE_CONNECT_OPEN elapsedMs="+
+                            (android.os.SystemClock.elapsedRealtime()-socketOpeningAt));
                         emitOrderSocketHealth("OPEN",101);
                     });
                 }
@@ -382,6 +391,9 @@ public class MainActivity extends Activity {
                     // The Admin WSS endpoint may not be deployed or authorized yet.
                     // Do not retry a permanent handshake rejection indefinitely.
                     final int status=response==null?0:response.code();
+                    android.util.Log.i("B3OrderTrace","t="+android.os.SystemClock.elapsedRealtime()+
+                        " stage=B3_WSS_NATIVE_CONNECT_FAILURE elapsedMs="+
+                        (android.os.SystemClock.elapsedRealtime()-socketOpeningAt));
                     if(status==400||status==401||status==403||status==404||status==426){
                         runOnUiThread(()->{
                             if(generation!=orderSocketGeneration)return;
