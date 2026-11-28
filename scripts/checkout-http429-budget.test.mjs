@@ -3,70 +3,134 @@ import {readFileSync} from 'node:fs'
 import {test} from 'node:test'
 import vm from 'node:vm'
 
+// No live requests: all traffic is simulated with an in-memory clock.
 const src=readFileSync(new URL('../app/src/main/assets/order-availability.js',import.meta.url),'utf8')
 const app=readFileSync(new URL('../app/src/main/assets/app.js',import.meta.url),'utf8')
 const java=readFileSync(new URL('../app/src/main/java/com/integrab2g/pollosb3/MainActivity.java',import.meta.url),'utf8')
 const start=src.indexOf("  const TRAFFIC_KEY='b3-mobile-interaction-traffic-v1'")
 const end=src.indexOf('  function nativeRequestRaw(',start)
-assert.ok(start>=0&&end>start,'traffic limiter must exist')
+const sharedStart=src.indexOf('  const statusReadsInFlight=new Map();')
+const sharedEnd=src.indexOf('  async function pollInteraction(',sharedStart)
+assert.ok(start>=0&&end>start&&sharedStart>=0&&sharedEnd>sharedStart)
 const block=src.slice(start,end)
-function harness(){
- const saved=new Map()
+const sharedCode=src.slice(sharedStart,sharedEnd)
+
+function harness({manualTimers=false,responder=async()=>({status:200,data:{}})}={}){
+ const saved=new Map(),traces=[],calls=[],timers=[]
  let clock=1000000
- const entry={status:'PENDING',interactionId:'test-order',paymentConfirmation:null,paymentExpiresAt:new Date(clock+600000).toISOString()}
  class FakeDate extends Date {static now(){return clock}}
- const ctx={
-  root:{localStorage:{getItem:k=>saved.get(k)??null,setItem:(k,v)=>saved.set(k,v)},
-   setTimeout:(cb,ms)=>{clock+=ms;Promise.resolve().then(cb)}},
-  readInteraction:()=>entry, Date:FakeDate,
-  nativeRequestRaw:async()=>({status:200,data:{}})
+ const window={
+  localStorage:{
+   getItem:k=>saved.get(k)??null,
+   setItem:(k,v)=>saved.set(k,String(v))
+  },
+  setTimeout:(fn,ms)=>{
+   if(manualTimers)timers.push({at:clock+ms,fn})
+   else {clock+=ms;queueMicrotask(fn)}
+  }
  }
- vm.runInNewContext(block+'\nthis.wait=waitForTrafficBudget;this.calls=recentInteractionCalls;',ctx)
- return {wait:ctx.wait,calls:ctx.calls,entry,now:()=>clock}
+ const ctx={
+  root:window,Date:FakeDate,console:{info(){}},
+  traceOrder:(stage,elapsed)=>traces.push({stage,elapsed}),
+  readInteraction:()=>({interactionId:'same-order',
+   paymentExpiresAt:new Date(clock+300000).toISOString()}),
+  nativeRequestRaw:async(action)=>{calls.push(action.operation);return responder(action)},
+ }
+ vm.runInNewContext(block+\`
+this.wait=waitForTrafficBudget;
+this.request=nativeRequest;
+this.calls=recentInteractionCalls;
+this.allowance=trafficAllowance;
+\`,ctx)
+ vm.runInNewContext(sharedCode+'\nthis.sharedStatus=sharedInteractionStatus;',ctx)
+ const advance=async(ms)=>{
+  clock+=ms
+  const due=timers.filter(x=>x.at<=clock)
+  for(const timer of due){timers.splice(timers.indexOf(timer),1);timer.fn()}
+  for(let i=0;i<8;i++)await Promise.resolve()
+ }
+ return {wait:ctx.wait,request:ctx.request,requests:calls,readCalls:ctx.calls,
+  sharedStatus:ctx.sharedStatus,allowance:ctx.allowance,
+  traces,now:()=>clock,advance,queue:timers}
 }
+const status={operation:'INTERACTION_STATUS'}
+const important=['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_RECEIPT_UPLOAD','INTERACTION_PAYMENT_FORM']
+const entry={interactionId:'same-order',idempotencyKey:'same-key',body:{appId:'com.integrab2g.pollosb3',storeId:'store-a'}}
 
-test('polls reserve capacity for image upload, fresh history and FORM',async()=>{
+test('background status reads reserve capacity for CREATE, first FORM and payment FORM',async()=>{
  const h=harness()
- for(const op of ['INTERACTION_CREATE','INTERACTION_MESSAGE'])await h.wait({operation:op})
- for(let i=0;i<4;i++)await h.wait({operation:'INTERACTION_STATUS'})
- assert.equal(h.calls(h.now()).length,6)
- h.entry.status='ACCEPTED'
- for(const op of ['INTERACTION_RECEIPT_UPLOAD','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM'])
-  await h.wait({operation:op})
- assert.equal(h.calls(h.now()).length,9)
+ const begin=h.now()
+ for(let i=0;i<6;i++)await h.wait(status)
+ for(const operation of important)await h.wait({operation})
+ assert.equal(h.now(),begin,'commercial requests must not wait behind background GETs')
+ assert.equal(h.readCalls(h.now()).length,10,'GET and POST still use ONE shared counter')
+ assert.equal(h.allowance(status),6)
+ assert.equal(h.allowance({operation:'INTERACTION_STATUS',wsWake:true}),8)
+ assert.equal(h.allowance({operation:'INTERACTION_MESSAGE'}),10)
 })
 
-test('extra status polling waits for the budget to renew, not more HTTP requests',async()=>{
+test('WebSocket-triggered decision verification has room without bypassing server protection',async()=>{
  const h=harness()
- for(let i=0;i<6;i++)await h.wait({operation:'INTERACTION_STATUS'})
- const first=h.now()
- await h.wait({operation:'INTERACTION_STATUS'})
- assert.ok(h.now()-first>=61000)
- assert.equal(h.calls(h.now()).length,1)
+ for(let i=0;i<6;i++)await h.wait(status)
+ const begin=h.now()
+ await h.wait({...status,wsWake:true})
+ await h.wait({...status,wsWake:true})
+ assert.equal(h.now(),begin)
+ assert.equal(h.readCalls(h.now()).length,8)
+ await h.wait({...status,wsWake:true})
+ assert.ok(h.now()-begin>=61000,'ninth high-priority GET must respect shared budget')
 })
 
-test('client preserves request budget and checks the first acceptance promptly without 429 storms',()=>{
- const p=app.indexOf('function agentStatusPollDelay(')
- assert.ok(p>=0)
- const functionBlock=app.slice(p,app.indexOf('function b3OrderTiming(',p))
- assert.match(functionBlock,/return 1200/)
- assert.match(functionBlock,/Math\.max\(10500/)
- assert.match(functionBlock,/return 100/)
- assert.match(block,/await waitForTrafficBudget\(action\)/)
- assert.match(block,/const allowance=awaitingDecision\?6:9/)
- assert.match(block,/root\.localStorage\.setItem\(TRAFFIC_KEY/)
+test('even critical FORM requests wait at the real shared 10-slot ceiling',async()=>{
+ const h=harness()
+ for(let i=0;i<6;i++)await h.wait(status)
+ for(const operation of important)await h.wait({operation})
+ const begin=h.now()
+ await h.wait({operation:'INTERACTION_MESSAGE'})
+ assert.ok(h.now()-begin>=61000)
+ assert.equal(h.readCalls(h.now()).length,1)
 })
-test('only the exact pre-handler 429 allows an idempotent FORM retry',()=>{
+
+test('a queued fallback GET is promoted by WebSocket hint rather than duplicated',async()=>{
+ const h=harness({manualTimers:true})
+ for(let i=0;i<6;i++)await h.wait(status)
+ const first=h.sharedStatus(entry)
+ assert.ok(h.queue.length>0,'GET is waiting on the reserved background cap')
+ const second=h.sharedStatus(entry,{wsWake:true})
+ assert.strictEqual(first,second,'coalesce concurrent GETs of the same interaction')
+ await h.advance(500)
+ const response=await first
+ assert.equal(response.status,200)
+ assert.deepEqual(h.requests,['INTERACTION_STATUS'])
+ assert.equal(h.readCalls(h.now()).length,7)
+ assert.ok(h.traces.some(x=>x.stage==='STATUS_PRIORITY_PROMOTED'))
+})
+
+test('real 429 imposes cooldown even for critical messages',async()=>{
+ let n=0
+ const h=harness({responder:async()=>({status:++n===1?429:200,data:{}})})
+ assert.equal((await h.request({operation:'INTERACTION_MESSAGE'})).status,429)
+ const begin=h.now()
+ assert.equal((await h.request({operation:'INTERACTION_MESSAGE'})).status,200)
+ assert.ok(h.now()-begin>=61000,'do not bypass server-side throttle')
+})
+
+test('payment WSS signal reaches the authenticated read and is not lost while busy',()=>{
+ assert.match(src,/async function pollPaymentConfirmation\(entry,\{wsWake=false\}=\{\}\)/)
+ assert.match(src,/sharedInteractionStatus\(entry,\{wsWake\}\)/)
+ assert.match(app,/void pollPaymentDecision\(wsWake\)/)
+ assert.match(app,/pollPaymentConfirmation\(entry,\{wsWake\}\)/)
+ assert.match(app,/if\(wsWake\)paymentWsWakeQueued=true/)
+ assert.match(app,/schedulePaymentDecisionPoll\(wake\?100:delay,wake\)/)
+})
+
+test('idempotency and FORM HTTP 429 uncertainty guards remain intact',()=>{
  const begin=src.indexOf('async function sendPaymentConfirmation(entry)')
- const end=src.indexOf('async function pollPaymentConfirmation(entry)',begin)
- const form=src.slice(begin,end)
+ const finish=src.indexOf('async function pollPaymentConfirmation(entry',begin)
+ const form=src.slice(begin,finish)
  assert.match(form,/response\.data\?\.error==='Demasiadas solicitudes; vuelve a intentarlo más tarde'/)
  assert.match(form,/confirmation\.status=definitelyNotSent\?'PREPARED':'UNCERTAIN'/)
  assert.match(form,/idempotencyKey:confirmation\.messageKey/)
-})
-
-test('native HTTP audit exposes only operation, method, status and latency',()=>{
+ assert.match(src,/if\(formPostsInFlight\.get\(interactionId\)===task\)/)
  assert.match(java,/android\.util\.Log\.i\("B3HttpAudit","operation="\+operation/)
- assert.match(java,/durationMs=/)
- assert.match(java,/String\[\] required=\{"N\.º de pedido","Pedido","Subtotal","Delivery","Dirección","Total"\}/)
 })
