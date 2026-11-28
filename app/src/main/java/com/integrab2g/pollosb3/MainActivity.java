@@ -997,6 +997,7 @@ public class MainActivity extends Activity {
                             throw new IllegalArgumentException("Invalid chat text request");
                         body=payload.toString();
                         path="/api/v1/mobile/interactions/"+interactionId+"/message";
+                        android.util.Log.i("B3ChatAudit","stage=VALIDATED type=TEXT");
                     } else if ("INTERACTION_MESSAGE".equals(operation)) {
                         JSONObject payload = request.optJSONObject("body");
                         String interactionId = request.optString("interactionId", "");
@@ -1268,12 +1269,15 @@ public class MainActivity extends Activity {
                         if ("INTERACTION_STATUS".equals(operation)||
                             "INTERACTION_CREATE".equals(operation)||
                             "INTERACTION_MESSAGE".equals(operation)||
+                            "INTERACTION_CHAT_TEXT".equals(operation)||
                             "INTERACTION_RECEIPT_UPLOAD".equals(operation)||
                             "INTERACTION_PAYMENT_FORM".equals(operation))
                             android.util.Log.i("B3HttpAudit","operation="+operation+
                                 " method="+httpMethod+" status="+status+
                                 " durationMs="+(android.os.SystemClock.elapsedRealtime()-trafficStartedAt));
                         reply.put("status", status);
+                        if ("INTERACTION_CHAT_TEXT".equals(operation))
+                            android.util.Log.i("B3ChatAudit","stage=POST_RESULT httpStatus="+status);
                         if (status >= 300 && status < 400) {
                             reply.put("error", "REDIRECT_BLOCKED");
                         } else {
@@ -1306,6 +1310,8 @@ public class MainActivity extends Activity {
                         connection.disconnect();
                     }
                 } catch (IllegalArgumentException rejected) {
+                    if ("INTERACTION_CHAT_TEXT".equals(operation))
+                        android.util.Log.w("B3ChatAudit","stage=LOCAL_REJECT");
                     if ("INTERACTION_MESSAGE".equals(operation)||"INTERACTION_PAYMENT_FORM".equals(operation))
                         android.util.Log.w("B3FormAudit","stage=LOCAL_REJECT httpStatus=NONE");
                     if ("INTERACTION_RECEIPT_UPLOAD".equals(operation)||
@@ -1323,6 +1329,8 @@ public class MainActivity extends Activity {
                         }
                     } catch (Exception ignored2) {}
                 } catch (Exception ignored) {
+                    if ("INTERACTION_CHAT_TEXT".equals(operation))
+                        android.util.Log.w("B3ChatAudit","stage=TRANSPORT_FAILED");
                     if ("INTERACTION_MESSAGE".equals(operation))
                         android.util.Log.w("B3FormAudit","stage=TRANSPORT_ERROR httpStatus=UNKNOWN");
                     if ("INTERACTION_RECEIPT_UPLOAD".equals(operation)||
