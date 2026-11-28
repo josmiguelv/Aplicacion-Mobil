@@ -20,6 +20,7 @@ function harness({manualTimers=false,responder=async()=>({status:200,data:{}})}=
  let clock=1000000
  class FakeDate extends Date {static now(){return clock}}
  const window={
+  AndroidBridge:{orderAvailabilityRequest(){}},
   localStorage:{
    getItem:k=>saved.get(k)??null,
    setItem:(k,v)=>saved.set(k,String(v))
