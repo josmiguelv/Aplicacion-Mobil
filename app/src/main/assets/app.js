@@ -940,6 +940,7 @@ function syncOrderSocket(entry){
  const selected=openedEligible?opened:entry;
  const eligible=selected?.interactionId&&selected?.idempotencyKey&&
   selected?.body?.appId&&selected?.body?.storeId&&
+  !b3TerminalChatIds.has(selected.interactionId)&&
   ['PENDING','ACCEPTED'].includes(selected.status)&&
   (openedEligible||selected.agentDecision!=='ACCEPTED'&&selected.agentDecision!=='REJECTED');
  const identity=eligible?[selected.interactionId,selected.idempotencyKey,selected.body.storeId].join(':'):'';
