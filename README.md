@@ -61,7 +61,7 @@ Los campos de productos/precios son una representación de la carta publicada en
 
 **Alcance:** `FORM` se utiliza únicamente para solicitar aprobación del pedido de Delivery. Cancelaciones, seguimiento, cotizaciones, pagos y notificaciones no lo usan. La creación utiliza `Idempotency-Key` propio, mientras que el FORM utiliza **otra clave UUID persistente** y el `X-Order-Access-Key` original. Reintentos permitidos usan el mismo FORM y la misma clave. Tras HTTP 503, timeout o fallo de transporte incierto se **suspende el reenvío automático** hasta que el backend pueda confirmar si registró el FORM. Tras HTTP 400/409 o un HTTP 200 sin `type: "FORM"`, no se confirma entrega ni se reenvía automáticamente.
 
-**Compilación estándar:** `.\gradlew.bat assembleDebug`. La URL predeterminada del administrador es `https://back-neutral-rogers-switched.trycloudflare.com`; `-PB3_API_BASE=...` puede sobrescribirla. Se retiró `B3_ORDER_FORM_ENABLED`.
+**Compilación estándar:** `.\gradlew.bat assembleDebug`. La URL predeterminada del administrador es `https://integrador.integra-b2g.com`; `-PB3_API_BASE=...` puede sobrescribirla. Se retiró `B3_ORDER_FORM_ENABLED`.
 
 **Dependencia externa conocida:** la última implementación del administrador revisada todavía valida el cuerpo antiguo del endpoint `/message` y puede rechazar un `FORM`. No se ha modificado el administrador ni TU VERSO en este cambio. Hasta verificar compatibilidad en el administrador, no afirmar entrega real del FORM ni botones renderizados.
 
