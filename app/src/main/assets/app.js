@@ -918,7 +918,8 @@ window.addEventListener('b3-order-status-event',event=>{
  // FORM sending is a chat message too: a WSS connection opened during
  // CREATE can emit SYNC_REQUIRED before the initial FORM arrives. Do not
  // allow that verification GET to take its limited POST slot.
- if(entry.messageDelivered!==true&&entry.agentDecision!=='ACCEPTED'){
+ if(entry.messageDelivered!==true&&entry.messageDeliveryUncertain!==true&&
+    entry.agentDecision!=='ACCEPTED'){
   b3FlowTrace('WS_HINT_BEFORE_FIRST_FORM_ACK');
   return;
  }
@@ -1278,7 +1279,7 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
   // The first FORM is the first chat message. A history/status GET before
   // its POST acknowledgement is not an approval check: it burns capacity
   // needed by the form and can defer delivery for tens of seconds.
-  if(entry.messageDelivered!==true&&
+  if(entry.messageDelivered!==true&&entry.messageDeliveryUncertain!==true&&
      (entry.body?.customer||entry.orderForm?.title==='VALIDACIÓN DE RECOJO')){
    b3FlowTrace('WAIT_FIRST_FORM_ACK');
    return;
@@ -3935,7 +3936,8 @@ async function fetchOrderChatMessages(id){
  if(entry?.interactionId!==id)return;
  // The conversation is already established, but there is no first agent
  // response to fetch before the opening FORM has been acknowledged.
- if(entry.messageDelivered!==true&&entry.agentDecision!=='ACCEPTED'){
+ if(entry.messageDelivered!==true&&entry.messageDeliveryUncertain!==true&&
+    entry.agentDecision!=='ACCEPTED'){
   refreshChatTimeline();
   return;
  }
