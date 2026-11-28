@@ -684,12 +684,16 @@
     }
     return {decision:null,agentMessageId:null};
   }
-  async function pollInteraction(entry,{wsWake=false}={}){
+  async function pollInteraction(entry,{wsWake=false,verifiedStatus=null}={}){
     if(!entry||!UUID.test(entry.interactionId)||!UUID.test(entry.idempotencyKey))
       throw Error('No existe interacción para consultar.');
-    const response=await nativeRequest({operation:'INTERACTION_STATUS',
-      interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
-      appId:entry.body.appId,storeId:entry.body.storeId,...(wsWake?{wsWake:true}:{})});
+    // The chat may have obtained the SAME authenticated status HTTP response.
+    // Reuse only that exact verified snapshot; all authoritative checks below
+    // still run and no unverified WebSocket payload becomes approval.
+    const response=verifiedStatus?{status:200,data:verifiedStatus}:
+      await nativeRequest({operation:'INTERACTION_STATUS',
+       interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
+       appId:entry.body.appId,storeId:entry.body.storeId,...(wsWake?{wsWake:true}:{})});
     if(Number(response.status)!==200)
       throw responseError(response,'No se pudo consultar la decisión del asesor');
     const data=response.data||{};
@@ -814,9 +818,15 @@
       throw Error('La respuesta de seguimiento no corresponde a este pedido.');
     if(data.messagesAvailable!==true)
       return {available:false,messages:[],conversationState:data.conversationState};
+    // This is exactly the authenticated GET response for this interaction.
+    // Keep the canonical fields for checkout approval; do not fabricate state.
     return {available:true,messages:data.agentMessages.map(m=>({
       id:m.id,text:m.text,createdAt:m.createdAt
-    })),conversationState:data.conversationState};
+    })),conversationState:data.conversationState,
+     verifiedStatus:{interactionId:data.interactionId,storeId:data.storeId,
+      status:data.status,agentMessages:data.agentMessages,
+      messagesAvailable:true,...(typeof data.operationalConversationStatus==='string'?
+       {operationalConversationStatus:data.operationalConversationStatus}:{})}};
   }
   async function uploadPaymentReceipt(entry) {
     if(!entry||entry.status!=='ACCEPTED'||entry.agentDecision!=='ACCEPTED'||
