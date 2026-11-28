@@ -139,8 +139,10 @@
       !entry?.paymentConfirmation;
     // WSS hints get reserved read capacity without bypassing the
     // 60-second traffic cap or server-issued 429 cooldown.
+    // Seven ordinary pre-approval slots leave room for the payment flow;
+    // a real socket wake may consume one additional reserved status slot.
     const allowance=statusRead&&action.wsWake===true&&awaitingDecision?8:
-      awaitingDecision?6:9;
+      awaitingDecision?7:9;
     while(true){
       const now=Date.now(),rows=recentInteractionCalls(now);
       const next=Math.max(blockedUntil,rows.length>=allowance?rows[0]+61000:now);
@@ -684,6 +686,22 @@
     }
     return {decision:null,agentMessageId:null};
   }
+  // Chat and first approval previously sent two independent status GETs
+  // while looking for the same acceptance. Share only concurrent, authenticated
+  // reads of the exact interaction; later requests still fetch fresh state.
+  const statusReadsInFlight=new Map();
+  function sharedInteractionStatus(entry,{wsWake=false}={}){
+    const identity=entry.interactionId+':'+entry.idempotencyKey;
+    if(statusReadsInFlight.has(identity))return statusReadsInFlight.get(identity);
+    const task=nativeRequest({operation:'INTERACTION_STATUS',
+      interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
+      appId:entry.body.appId,storeId:entry.body.storeId,...(wsWake?{wsWake:true}:{})});
+    const shared=task.finally(()=>{
+      if(statusReadsInFlight.get(identity)===shared)statusReadsInFlight.delete(identity);
+    });
+    statusReadsInFlight.set(identity,shared);
+    return shared;
+  }
   async function pollInteraction(entry,{wsWake=false,verifiedStatus=null}={}){
     if(!entry||!UUID.test(entry.interactionId)||!UUID.test(entry.idempotencyKey))
       throw Error('No existe interacción para consultar.');
@@ -691,9 +709,7 @@
     // Reuse only that exact verified snapshot; all authoritative checks below
     // still run and no unverified WebSocket payload becomes approval.
     const response=verifiedStatus?{status:200,data:verifiedStatus}:
-      await nativeRequest({operation:'INTERACTION_STATUS',
-       interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
-       appId:entry.body.appId,storeId:entry.body.storeId,...(wsWake?{wsWake:true}:{})});
+      await sharedInteractionStatus(entry,{wsWake});
     if(Number(response.status)!==200)
       throw responseError(response,'No se pudo consultar la decisión del asesor');
     const data=response.data||{};
@@ -805,9 +821,7 @@
   async function readTrackingMessages(entry){
     if(!entry||!UUID.test(entry.interactionId)||!UUID.test(entry.idempotencyKey))
       throw Error('No existe una interacción para seguir el pedido.');
-    const response=await nativeRequest({operation:'INTERACTION_STATUS',
-      interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
-      appId:entry.body.appId,storeId:entry.body.storeId});
+    const response=await sharedInteractionStatus(entry);
     if(Number(response.status)!==200)
       throw responseError(response,'No se pudo actualizar el seguimiento del pedido');
     const data=response.data||{};
