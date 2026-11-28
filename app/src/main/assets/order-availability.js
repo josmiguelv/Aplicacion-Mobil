@@ -9,6 +9,10 @@
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const TOKEN = /^ordv1_[A-Za-z0-9_-]{43}$/;
   const requests = new Map();
+  function traceOrder(stage,elapsed=0){
+    try{root.AndroidBridge?.orderFlowDiagnostic?.('B3_'+stage,
+      Math.max(0,Math.min(300000,Math.round(elapsed))));}catch(_){}
+  }
   // Prevent simultaneous FORM POSTs when checkout and the status poll overlap.
   const formPostsInFlight = new Map();
   const pushRegistrationsInFlight = new Map();
@@ -139,13 +143,20 @@
     // but bounded safety ceiling for GET and reserve the tighter gate for POST.
     // An actual HTTP 429 still activates the existing server-cooldown logic.
     const allowance=statusRead?40:9;
+    const budgetStart=Date.now();
+    if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
+      traceOrder(action.operation+'_BUDGET_ENTER');
     while(true){
       const now=Date.now(),rows=recentInteractionCalls(now);
       const next=Math.max(blockedUntil,rows.length>=allowance?rows[0]+61000:now);
       if(next<=now){
         rows.push(now);root.localStorage.setItem(TRAFFIC_KEY,JSON.stringify(rows));
+        if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
+          traceOrder(action.operation+'_BUDGET_EXIT',Date.now()-budgetStart);
         return;
       }
+      if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
+        traceOrder(action.operation+'_BUDGET_BLOCKED',next-now);
       await new Promise(resolve=>root.setTimeout(resolve,Math.min(60000,Math.max(20,next-now))));
       // Never send payment after the local clock expires while rate-limited.
       if(['INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation)){
@@ -160,18 +171,26 @@
     if (!root.AndroidBridge || typeof root.AndroidBridge.orderAvailabilityRequest !== 'function')
       throw Error('La conexión segura de pedidos requiere la aplicación Android actualizada.');
     const queuedAt=Date.now();
+    if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
+      traceOrder(action.operation+'_REQUEST_START');
     await waitForTrafficBudget(action);
     const budgetWaitMs=Date.now()-queuedAt;
     if(budgetWaitMs>=200)
       console.info('[B3 order timing] traffic_budget_wait',action.operation,budgetWaitMs+'ms');
     const sentAt=Date.now();
+    if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
+      traceOrder(action.operation+'_HTTP_START',sentAt-queuedAt);
     try{
       const response=await nativeRequestRaw(action);
+      if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
+        traceOrder(action.operation+'_HTTP_DONE',Date.now()-sentAt);
       if(TRAFFIC_OPS.has(action.operation)&&Number(response?.status)===429)
         blockedUntil=Math.max(blockedUntil,Date.now()+61000);
       console.info('[B3 order timing] http',action.operation,Number(response?.status)||0,(Date.now()-sentAt)+'ms');
       return response;
     }catch(error){
+      if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
+        traceOrder(action.operation+'_HTTP_FAILED',Date.now()-sentAt);
       console.info('[B3 order timing] http_failed',action.operation,(Date.now()-sentAt)+'ms');
       throw error;
     }
@@ -518,6 +537,7 @@
       activity:[{type:'prepared',at:now}]});
   }
   async function createInteraction(entry) {
+    traceOrder('CREATE_ENTER');
     if(!entry||!UUID.test(entry.idempotencyKey)||!entry.body)
       throw Error('No existe una solicitud de atención válida.');
     if(['PENDING','ACCEPTED'].includes(entry.status)&&UUID.test(entry.interactionId))
@@ -538,6 +558,7 @@
       typeof data.externalReference!=='string'||!data.externalReference.startsWith('mobile:'))
       throw Error('La respuesta de TU VERSO no confirmó una interacción pendiente válida.');
     // Persist the server-confirmed interaction before the separate message POST.
+    traceOrder('CREATE_ACK');
     entry.status='PENDING';entry.interactionId=data.interactionId;
     entry.messageDelivered=!entry.body.customer&&!entry.orderForm;
     persistInteraction(entry);
@@ -545,9 +566,12 @@
     return {...data,status:'PENDING'};
   }
   async function sendInteractionMessage(entry) {
+    traceOrder('FORM_SEND_ENTRY');
     const interactionId=entry?.interactionId;
-    if(UUID.test(interactionId)&&formPostsInFlight.has(interactionId))
+    if(UUID.test(interactionId)&&formPostsInFlight.has(interactionId)){
+      traceOrder('FORM_ALREADY_IN_FLIGHT');
       return formPostsInFlight.get(interactionId);
+    }
     const task=sendInteractionMessageOnce(entry);
     if(UUID.test(interactionId))formPostsInFlight.set(interactionId,task);
     try{return await task;}
@@ -556,6 +580,7 @@
     }
   }
   async function sendInteractionMessageOnce(entry) {
+    traceOrder('FORM_VALIDATE_START');
     syncFormDeliveryState(entry);
     if(!entry||!UUID.test(entry.interactionId)||!UUID.test(entry.idempotencyKey)||
        !(['delivery','pickup'].includes(entry.body?.customer?.mode)||entry.orderForm?.title==='VALIDACIÓN DE RECOJO')||
@@ -589,8 +614,10 @@
       persistInteraction(entry);
     }
     formTrace('JS_BUILD',messageBody.form.fields.length,0,'FORM');
+    traceOrder('FORM_PAYLOAD_READY');
     let response;
     try{
+      traceOrder('FORM_POST_REQUEST');
       response=await nativeRequest({operation:'INTERACTION_MESSAGE',
         interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
         idempotencyKey:entry.messageIdempotencyKey,body:messageBody});
@@ -613,6 +640,7 @@
         entry.messageDeliveryBlocked=true;persistInteraction(entry);
       }
       if(status===429){
+        traceOrder('FORM_HTTP_429');
         // Each 429 increases the delay: 30 s, 60 s, 120 s, 240 s, then 5 min.
         // The message payload, interaction and idempotency key do not change.
         const attempts=Math.min(20,(Number.isInteger(entry.message429Attempts)?
@@ -638,6 +666,7 @@
       const error=Error('El Administrador respondió HTTP 200 pero no certificó type FORM y los identificadores del mensaje.');
       error.httpStatus=200;error.code='FORM_ACK_INVALID';throw error;
     }
+    traceOrder('FORM_ACK_VERIFIED');
     entry.messageDelivered=true;
     delete entry.messageRetryAt;
     delete entry.message429Attempts;
