@@ -36,12 +36,7 @@ function harness({manualTimers=false,responder=async()=>({status:200,data:{}})}=
    paymentExpiresAt:new Date(clock+300000).toISOString()}),
   nativeRequestRaw:async(action)=>{calls.push(action.operation);return responder(action)},
  }
- vm.runInNewContext(block+\`
-this.wait=waitForTrafficBudget;
-this.request=nativeRequest;
-this.calls=recentInteractionCalls;
-this.allowance=trafficAllowance;
-\`,ctx)
+ vm.runInNewContext(block+'\nthis.wait=waitForTrafficBudget;this.request=nativeRequest;this.calls=recentInteractionCalls;this.allowance=trafficAllowance;',ctx)
  vm.runInNewContext(sharedCode+'\nthis.sharedStatus=sharedInteractionStatus;',ctx)
  const advance=async(ms)=>{
   clock+=ms
