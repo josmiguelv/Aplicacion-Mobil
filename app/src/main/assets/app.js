@@ -989,7 +989,13 @@ function syncOrderSocket(entry){
  const identity=eligible?[selected.interactionId,selected.idempotencyKey,selected.body.storeId].join(':'):'';
  if(identity===b3OrderSocketSubscription)return;
  b3OrderSocketSubscription=identity;
- if(!eligible){bridge.unsubscribeOrderEvents?.();return;}
+ if(!eligible){
+  b3WsConnectionState='CLOSED';
+  bridge.unsubscribeOrderEvents?.();return;
+ }
+ // A previous order's OPEN must not suppress backup reads while a new
+ // subscription is still handshaking.
+ b3WsConnectionState='CONNECTING';
  bridge.subscribeOrderEvents(JSON.stringify({interactionId:selected.interactionId,
   appId:selected.body.appId,storeId:selected.body.storeId,accessKey:selected.idempotencyKey}));
 }
