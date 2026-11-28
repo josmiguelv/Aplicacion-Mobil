@@ -895,6 +895,7 @@ window.addEventListener('b3-order-ws-health',event=>{
  }
 });
 const b3ChatEventTimers=new Map();
+const b3WsOpeningRechecks=new Map();
 window.addEventListener('b3-order-status-event',event=>{
  const payload=event?.detail;
  if(!payload||!['INTERACTION_UPDATED','INTERACTION_SYNC_REQUIRED'].includes(payload.type)||
@@ -915,6 +916,22 @@ window.addEventListener('b3-order-status-event',event=>{
  if(!entry?.interactionId||payload.interactionId!==entry.interactionId||
     !['PENDING','ACCEPTED'].includes(entry.status)||
     entry.agentDecision==='ACCEPTED'||entry.agentDecision==='REJECTED')return;
+ // Initial WSS sync can race an agent reply while the server is building
+ // its event cursor. Schedule one catch-up verification after opening;
+ // do not rely on a second event or wait for the long HTTP fallback.
+ if(payload.type==='INTERACTION_SYNC_REQUIRED'&&!b3WsOpeningRechecks.has(entry.interactionId)){
+  const id=entry.interactionId;
+  b3WsOpeningRechecks.set(id,setTimeout(()=>{
+   b3WsOpeningRechecks.delete(id);
+   const latest=window.B3OrderAvailability?.readInteraction?.();
+   if(latest?.interactionId!==id||!['PENDING','ACCEPTED'].includes(latest.status)||
+      latest.agentDecision==='ACCEPTED'||latest.agentDecision==='REJECTED')return;
+   console.info('[B3 order timing] ws_initial_reconcile');
+   if(agentDecisionPolling){b3OrderEventWakeQueued=true;return}
+   stopAgentDecisionPoll();
+   void pollAgentDecision(true);
+  },3000));
+ }
  if(agentDecisionPolling){b3OrderEventWakeQueued=true;return}
  if(b3OrderEventWakeQueued)return;
  b3OrderEventWakeQueued=true;
@@ -3881,6 +3898,8 @@ const b3TerminalChatIds=new Set();
 function finishTerminalOrderCommunication(interactionId){
  if(!interactionId)return;
  b3TerminalChatIds.add(interactionId);
+ const opening=b3WsOpeningRechecks.get(interactionId);
+ if(opening!==undefined){clearTimeout(opening);b3WsOpeningRechecks.delete(interactionId)}
  const timer=b3ChatEventTimers.get(interactionId);
  if(timer!==undefined){clearTimeout(timer);b3ChatEventTimers.delete(interactionId)}
  b3ChatPendingRefresh.delete(interactionId);
