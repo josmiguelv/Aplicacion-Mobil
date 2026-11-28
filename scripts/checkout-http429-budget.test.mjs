@@ -311,3 +311,12 @@ test('manual tracking check promotes an existing background read without duplica
  assert.equal(h.readCalls(h.now()).length,5)
  assert.ok(h.traces.some(x=>x.stage==='STATUS_PRIORITY_PROMOTED'))
 })
+
+test('pickup cash screens never describe an uploaded receipt',()=>{
+ const cashPattern=/^(?:PAGO (?:AL RECIBIR|DE RESERVA - EFECTIVO)|PAGO RECOJO - EFECTIVO)$/
+ assert.ok(cashPattern.test('PAGO RECOJO - EFECTIVO'))
+ assert.ok(cashPattern.test('PAGO AL RECIBIR'))
+ assert.ok(!cashPattern.test('PAGO RECOJO - YAPE'))
+ const marker='const cashOrder=/^(?:PAGO (?:AL RECIBIR|DE RESERVA - EFECTIVO)|PAGO RECOJO - EFECTIVO)$/.test('
+ assert.equal(app.split(marker).length-1,3)
+})
