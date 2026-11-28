@@ -1139,10 +1139,9 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
   if(entry.cancelRequested){
    if(!entry.interactionId)throw Error('Esperando identificar la solicitud antes de cancelarla.');
    await api.cancelInteraction(entry,{reason:'CANCEL'});
-   // Additional independent close event: preserve the original cancellation
-   // notification and its confirmed CANCELLED state even if close fails.
-   try{api.queueCommunicationClose(entry,'CLIENT_CANCELLED');await api.flushCommunicationCloses()}
-   catch(closeError){console.warn('[B3 order] Cancellation communication close pending',closeError?.message||'CLOSE_FAILED')}
+   // cancelInteraction already persisted the independent CLIENT_CANCELLED
+   // communication-close outbox entry. Disable this chat immediately.
+   finishTerminalOrderCommunication(entry.interactionId);
    stopAgentDecisionPoll();
    ++deliveryValidationGeneration;st.quote=null;st.store='';st.pay='';
    clearDeliveryAvailability();resetDeliveryOrderContact();save();nav('inicio');toast('Solicitud cancelada.');return;
@@ -1501,10 +1500,9 @@ async function cancelPersonalCheckout(reason='CANCEL',skipConfirm=false){
  render();
  try{
   await api.cancelInteraction(entry,{reason});
-   // Additional independent close event: preserve the original cancellation
-   // notification and its confirmed CANCELLED state even if close fails.
-   try{api.queueCommunicationClose(entry,'CLIENT_CANCELLED');await api.flushCommunicationCloses()}
-   catch(closeError){console.warn('[B3 order] Cancellation communication close pending',closeError?.message||'CLOSE_FAILED')}
+   // cancelInteraction already persisted the independent CLIENT_CANCELLED
+   // communication-close outbox entry. Disable this chat immediately.
+   finishTerminalOrderCommunication(entry.interactionId);
   stopAgentDecisionPoll();
   ++deliveryValidationGeneration;st.quote=null;st.store='';st.pay='';
   clearDeliveryAvailability();checkoutReviewNote='';
@@ -2336,6 +2334,8 @@ function recoverDeliveredCommunicationCloses(){
      api.isCommunicationCloseConfirmed(order.interactionId))continue;
   const entry=api.readOrderInteraction?.(order.interactionId);
   if(!entry||entry.interactionId!==order.interactionId)continue;
+  // A restored delivered order must not reopen an old socket after relaunch.
+  finishTerminalOrderCommunication(order.interactionId);
   try{
    api.queueCommunicationClose(entry,'ORDER_DELIVERED');
    pending=true;
