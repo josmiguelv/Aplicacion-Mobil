@@ -914,8 +914,21 @@ window.addEventListener('b3-order-status-event',event=>{
  }
  const entry=window.B3OrderAvailability?.readInteraction?.();
  if(!entry?.interactionId||payload.interactionId!==entry.interactionId||
-    !['PENDING','ACCEPTED'].includes(entry.status)||
-    entry.agentDecision==='ACCEPTED'||entry.agentDecision==='REJECTED')return;
+    !['PENDING','ACCEPTED'].includes(entry.status))return;
+ // FORM sending is a chat message too: a WSS connection opened during
+ // CREATE can emit SYNC_REQUIRED before the initial FORM arrives. Do not
+ // allow that verification GET to take its limited POST slot.
+ if(entry.messageDelivered!==true&&entry.agentDecision!=='ACCEPTED'){
+  b3FlowTrace('WS_HINT_BEFORE_FIRST_FORM_ACK');
+  return;
+ }
+ // Payment is another FORM in this same chat, not a second conversation.
+ if(entry.paymentConfirmation?.status==='SENT'){
+  b3FlowTrace('PAYMENT_WS_HINT');
+  schedulePaymentDecisionPoll(1000);
+  return;
+ }
+ if(entry.agentDecision==='ACCEPTED'||entry.agentDecision==='REJECTED')return;
  // Initial WSS sync can race an agent reply while the server is building
  // its event cursor. Schedule one catch-up verification after opening;
  // do not rely on a second event or wait for the long HTTP fallback.
@@ -980,12 +993,17 @@ function syncOrderSocket(entry){
   ['PENDING','SUBMITTING'].includes(entry.status)&&
   entry.agentDecision!=='ACCEPTED'&&entry.agentDecision!=='REJECTED'&&
   !b3TerminalChatIds.has(entry.interactionId);
- const selected=awaitingFirstDecision?entry:openedEligible?opened:entry;
+ const awaitingPaymentDecision=entry?.interactionId&&
+  entry.status==='ACCEPTED'&&entry.agentDecision==='ACCEPTED'&&
+  entry.paymentConfirmation?.status==='SENT'&&
+  !b3TerminalChatIds.has(entry.interactionId);
+ const selected=awaitingFirstDecision||awaitingPaymentDecision?entry:openedEligible?opened:entry;
  const eligible=selected?.interactionId&&selected?.idempotencyKey&&
   selected?.body?.appId&&selected?.body?.storeId&&
   !b3TerminalChatIds.has(selected.interactionId)&&
   ['PENDING','ACCEPTED'].includes(selected.status)&&
-  (openedEligible||selected.agentDecision!=='ACCEPTED'&&selected.agentDecision!=='REJECTED');
+  (openedEligible||awaitingPaymentDecision||
+   selected.agentDecision!=='ACCEPTED'&&selected.agentDecision!=='REJECTED');
  const identity=eligible?[selected.interactionId,selected.idempotencyKey,selected.body.storeId].join(':'):'';
  if(identity===b3OrderSocketSubscription)return;
  b3OrderSocketSubscription=identity;
@@ -1071,6 +1089,11 @@ function ensureFormDelivery(entry){
    b3OrderTiming('form_delivery',started);
    formDeliveryPending=null;
    const current=window.B3OrderAvailability?.readInteraction?.();
+   if(current?.interactionId===interactionId&&current.messageDelivered===true){
+    // Push registration must not consume the request budget before the FORM.
+    // It remains asynchronous and idempotent after the FORM acknowledgement.
+    setTimeout(()=>window.AndroidBridge?.requestPersonalPushToken?.(),5000);
+   }
    if(current?.interactionId===interactionId&&st.stage==='availability'&&
       ['PENDING','ACCEPTED'].includes(current.status)){
     render();
@@ -1502,7 +1525,9 @@ async function requestBackendOrderAvailability({address,district,run,silent}){
   throw error;
  }
  b3FlowTrace('CREATE_CALL_FINISHED');
- if(entry.interactionId){window.AndroidBridge?.requestPersonalPushToken?.();syncOrderSocket(entry);}
+ // The FORM must take priority over background device registration.
+ // The conversation already exists; device registration is noncritical.
+ if(entry.interactionId)syncOrderSocket(entry);
  if(!active())return false;
  if(response.status!=='PENDING')throw Error('No se confirmó la solicitud pendiente.');
  // The interactionId was saved before attempting the second HTTP request.
@@ -3645,6 +3670,8 @@ async function submitPaymentForm(){
   screen('paymentWaiting');
   await api.sendPaymentConfirmation(api.readInteraction());
   if(st.stage==='paymentWaiting')render();
+  // The second FORM stays inside the same WSS conversation subscription.
+  syncOrderSocket(api.readInteraction());
   schedulePaymentDecisionPoll(1000);
  }catch(error){
   paymentFormError=String(error?.message||'No se pudo confirmar el envío del formulario');
@@ -3673,6 +3700,7 @@ async function pollPaymentDecision(){
  try{
   const started=performance.now();
   const result=await api.pollPaymentConfirmation(entry);
+  b3FlowTrace('PAYMENT_CHAT_STATUS_VERIFIED',performance.now()-started);
   b3OrderTiming('payment_status',started);
   if(['ACCEPTED','REJECTED'].includes(result.decision)){
    const current=api.readInteraction?.();
