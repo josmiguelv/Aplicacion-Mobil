@@ -133,6 +133,10 @@
       return Array.isArray(rows)?rows.filter(n=>Number.isFinite(n)&&n<=now&&now-n<61000).slice(-20):[];
     }catch(_){return []}
   }
+  function traceNetwork(action,stage,elapsed=0){
+    if(!['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM'].includes(action.operation))return;
+    traceOrder(action.operation+'_'+stage,elapsed);
+  }
   async function waitForTrafficBudget(action){
     if(!TRAFFIC_OPS.has(action.operation))return;
     const statusRead=action.operation==='INTERACTION_STATUS';
@@ -148,19 +152,16 @@
     // applies and is handled by the existing backoff/idempotency policy.
     const allowance=statusRead?40:action.operation==='INTERACTION_MESSAGE'?10:9;
     const budgetStart=Date.now();
-    if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
-      traceOrder(action.operation+'_BUDGET_ENTER');
+    traceNetwork(action,'BUDGET_ENTER');
     while(true){
       const now=Date.now(),rows=recentInteractionCalls(now);
       const next=Math.max(blockedUntil,rows.length>=allowance?rows[0]+61000:now);
       if(next<=now){
         rows.push(now);root.localStorage.setItem(TRAFFIC_KEY,JSON.stringify(rows));
-        if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
-          traceOrder(action.operation+'_BUDGET_EXIT',Date.now()-budgetStart);
+        traceNetwork(action,'BUDGET_EXIT',Date.now()-budgetStart);
         return;
       }
-      if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
-        traceOrder(action.operation+'_BUDGET_BLOCKED',next-now);
+      traceNetwork(action,'BUDGET_BLOCKED',next-now);
       await new Promise(resolve=>root.setTimeout(resolve,Math.min(60000,Math.max(20,next-now))));
       // Never send payment after the local clock expires while rate-limited.
       if(['INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation)){
@@ -175,26 +176,24 @@
     if (!root.AndroidBridge || typeof root.AndroidBridge.orderAvailabilityRequest !== 'function')
       throw Error('La conexión segura de pedidos requiere la aplicación Android actualizada.');
     const queuedAt=Date.now();
-    if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
-      traceOrder(action.operation+'_REQUEST_START');
+    traceNetwork(action,'REQUEST_START');
     await waitForTrafficBudget(action);
     const budgetWaitMs=Date.now()-queuedAt;
     if(budgetWaitMs>=200)
       console.info('[B3 order timing] traffic_budget_wait',action.operation,budgetWaitMs+'ms');
     const sentAt=Date.now();
-    if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
-      traceOrder(action.operation+'_HTTP_START',sentAt-queuedAt);
+    traceNetwork(action,'HTTP_START',sentAt-queuedAt);
     try{
       const response=await nativeRequestRaw(action);
-      if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
-        traceOrder(action.operation+'_HTTP_DONE',Date.now()-sentAt);
+      traceNetwork(action,'HTTP_DONE',Date.now()-sentAt);
+      if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM'].includes(action.operation))
+        traceOrder('RESPONSE_HTTP_'+(Number(response?.status)||0));
       if(TRAFFIC_OPS.has(action.operation)&&Number(response?.status)===429)
         blockedUntil=Math.max(blockedUntil,Date.now()+61000);
       console.info('[B3 order timing] http',action.operation,Number(response?.status)||0,(Date.now()-sentAt)+'ms');
       return response;
     }catch(error){
-      if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_STATUS'].includes(action.operation))
-        traceOrder(action.operation+'_HTTP_FAILED',Date.now()-sentAt);
+      traceNetwork(action,'HTTP_FAILED',Date.now()-sentAt);
       console.info('[B3 order timing] http_failed',action.operation,(Date.now()-sentAt)+'ms');
       throw error;
     }
