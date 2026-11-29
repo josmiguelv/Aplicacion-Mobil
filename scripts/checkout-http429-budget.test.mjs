@@ -382,3 +382,70 @@ test('checkout pickup availability separates loading and verified store groups',
  assert.ok(app.includes("pickupAgentCheckState='ready'"))
  assert.ok(app.includes("pickupAgentCheckState='error'"))
 })
+
+test('new advisor replies append below customer bubbles despite clock offset',()=>{
+ const start=app.indexOf('function stableChatTimeline(interactionId,items){')
+ const end=app.indexOf('let b3ChatInteractionId=null;',start)
+ assert.ok(start>0&&end>start)
+ const code=app.slice(start,end)
+ const saved=new Map()
+ const storage={getItem:k=>saved.get(k)??null,setItem:(k,v)=>saved.set(k,v)}
+ const context={localStorage:storage}
+ vm.runInNewContext(
+  "const B3_CHAT_ORDER_KEY='b3-visible-chat-sequence-v1';"+
+  "const b3ChatVisibleSequences=new Map();"+code+
+  "\\nthis.stable=stableChatTimeline;",context)
+ const make=(key,time,index,kind='customer')=>({key,time,index,kind,order:60,text:key})
+ const user=make('chat:customer-one',100000,0)
+ const initial=context.stable('order-b3',[user])
+ assert.equal(initial.at(-1).key,user.key)
+ // Agent's server clock lags by one minute. Arrival must still append.
+ const advisor=make('chat:advisor-one',40000,1,'advisor')
+ assert.equal(context.stable('order-b3',[user,advisor]).at(-1).key,advisor.key)
+ const second=make('chat:customer-two',100100,2)
+ assert.deepEqual(Array.from(context.stable('order-b3',[advisor,second,user]),x=>x.key),
+  ['chat:customer-one','chat:advisor-one','chat:customer-two'])
+ const third=make('chat:advisor-two',45000,3,'advisor')
+ assert.deepEqual(Array.from(context.stable('order-b3',[third,second,user,advisor]),x=>x.key),
+  ['chat:customer-one','chat:advisor-one','chat:customer-two','chat:advisor-two'])
+ assert.ok(!saved.get('b3-visible-chat-sequence-v1').includes('chat message body'))
+ // Reloading the webview retains the visible sequence of this conversation.
+ const restarted={localStorage:storage}
+ vm.runInNewContext(
+  "const B3_CHAT_ORDER_KEY='b3-visible-chat-sequence-v1';"+
+  "const b3ChatVisibleSequences=new Map();"+code+
+  "\\nthis.stable=stableChatTimeline;",restarted)
+ assert.deepEqual(Array.from(restarted.stable('order-b3',[third,second,user,advisor]),x=>x.key),
+  ['chat:customer-one','chat:advisor-one','chat:customer-two','chat:advisor-two'])
+})
+
+test('pending customer chat bubble remains at same position after HTTP ACK',()=>{
+ const start=app.indexOf('function stableChatTimeline(interactionId,items){')
+ const end=app.indexOf('let b3ChatInteractionId=null;',start)
+ assert.ok(start>0&&end>start)
+ const context={localStorage:{getItem:()=>null,setItem(){}}}
+ vm.runInNewContext(
+  "const B3_CHAT_ORDER_KEY='b3-visible-chat-sequence-v1';"+
+  "const b3ChatVisibleSequences=new Map();"+app.slice(start,end)+
+  "\\nthis.stable=stableChatTimeline;",context)
+ const earlier={key:'chat:old',time:50,index:0,order:50,kind:'advisor'}
+ const pending={key:'chat:sent-uuid',time:200,index:1,order:65,kind:'sending'}
+ assert.equal(context.stable('order-a',[earlier,pending]).at(-1).kind,'sending')
+ const confirmed={...pending,kind:'customer'}
+ assert.equal(context.stable('order-a',[confirmed,earlier]).at(-1).kind,'customer')
+ assert.match(app,/b3ChatSending\.set\(id,\{id:key,text,at:sentAt\}\)/)
+ assert.match(app,/sent\.push\(\{id:key,text,at:sentAt\}\)/)
+ assert.match(app,/key:'chat:'\+pending\.id/)
+})
+
+test('chat keeps newest messages next to fixed composer with familiar sender alignment',()=>{
+ assert.match(app,/const ordered=stableChatTimeline\(entry\.interactionId,lines\)/)
+ assert.match(app,/history\.scrollTop=history\.scrollHeight/)
+ assert.match(app,/const typing=chatOverlay\.querySelector\('#b3-chat-input'\)===document\.activeElement/)
+ assert.match(app,/if\(atBottom\|\|typing\)history\.scrollTop=history\.scrollHeight/)
+ assert.match(app,/requestAnimationFrame\(\(\)=>\{if\(chatOverlay===layer&&list\)list\.scrollTop=list\.scrollHeight\}\)/)
+ const css=readFileSync(new URL('../app/src/main/assets/styles.css',import.meta.url),'utf8')
+ assert.match(css,/\.b3-chat-history > :first-child\{margin-top:auto\}/)
+ assert.match(css,/\.b3-chat-history \.b3-chat-line\.customer\{\s*align-self:flex-end/)
+ assert.match(css,/\.b3-chat-history \.b3-chat-line\.advisor\{\s*align-self:flex-start/)
+})
