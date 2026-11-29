@@ -728,7 +728,7 @@ function verifiedReplyNotificationHarness(){
  const entry={interactionId:id,status:'ACCEPTED',agentDecision:'ACCEPTED',agentMessages:[]}
  let badge=null
  const button={
-  labels:[],setAttribute(k,v){this.labels.push({k,v})},
+  dataset:{},labels:[],setAttribute(k,v){this.labels.push({k,v})},
   querySelector:()=>badge,
   appendChild(node){badge=node}
  }
