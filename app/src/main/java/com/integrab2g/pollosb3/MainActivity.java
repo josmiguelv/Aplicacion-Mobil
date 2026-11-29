@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
     private static final int PERSONAL_NOTIFICATION_REQUEST = 43;
     private static final int PAYMENT_FILE_REQUEST = 44;
     private android.webkit.ValueCallback<Uri[]> paymentFileCallback;
-    private Uri selectedPaymentProofUri;
+    private volatile Uri selectedPaymentProofUri;
     static final String MARKETING_TOPIC = "pollosb3_promotions";
     static final String NOTIFICATION_CHANNEL = "pollosb3_promotions";
     static final String PERSONAL_ORDER_CHANNEL = "pollosb3_personal_orders";
@@ -125,8 +125,13 @@ public class MainActivity extends Activity {
         paymentFileCallback=null;
         if(callback==null)return;
         Uri uri=resultCode==RESULT_OK&&data!=null?data.getData():null;
-        selectedPaymentProofUri=uri;
-        // Keep only the explicit user-selected URI for secure payment proof upload.
+        if(uri==null&&resultCode==RESULT_OK&&data!=null&&data.getClipData()!=null&&
+           data.getClipData().getItemCount()==1)
+            uri=data.getClipData().getItemAt(0).getUri();
+        // A cancelled chooser must not erase an earlier explicitly chosen image.
+        if(uri!=null)selectedPaymentProofUri=uri;
+        android.util.Log.i("B3PaymentTrace","stage="+(uri==null?"PICKER_CANCELLED":"PICKER_SELECTED"));
+        // Only user-selected content URIs may be read by the secure uploader.
         callback.onReceiveValue(uri==null?null:new Uri[]{uri});
     }
     @Override protected void onNewIntent(Intent intent) {
@@ -919,6 +924,10 @@ public class MainActivity extends Activity {
                                 output.write(buffer,0,n);
                             }
                             paymentReceiptBytes=output.toByteArray();
+                        }catch(java.io.IOException|SecurityException error){
+                            // This happened before opening an HTTP connection. Mark as
+                            // a local rejection, not an ambiguous remote upload.
+                            throw new IllegalArgumentException("Proof unreadable",error);
                         }
                         if(paymentReceiptBytes.length<12)throw new IllegalArgumentException("Invalid proof bytes");
                         if((paymentReceiptBytes[0]&255)==255&&(paymentReceiptBytes[1]&255)==216&&(paymentReceiptBytes[2]&255)==255)
@@ -1314,9 +1323,17 @@ public class MainActivity extends Activity {
                         android.util.Log.w("B3ChatAudit","stage=LOCAL_REJECT");
                     if ("INTERACTION_MESSAGE".equals(operation)||"INTERACTION_PAYMENT_FORM".equals(operation))
                         android.util.Log.w("B3FormAudit","stage=LOCAL_REJECT httpStatus=NONE");
-                    if ("INTERACTION_RECEIPT_UPLOAD".equals(operation)||
-                        "INTERACTION_PAYMENT_FORM".equals(operation))
-                        android.util.Log.w("B3PaymentTrace","stage=LOCAL_REJECT operation="+operation);
+                    if ("INTERACTION_RECEIPT_UPLOAD".equals(operation)){
+                        String reason=rejected.getMessage();
+                        String safe=reason!=null&&reason.contains("exceeds 4MB")?"TOO_LARGE":
+                            reason!=null&&reason.contains("JPEG or PNG")?"INVALID_FORMAT":
+                            reason!=null&&reason.contains("unreadable")?"READ_FAILED":
+                            reason!=null&&reason.contains("Cannot read")?"READ_FAILED":
+                            reason!=null&&reason.contains("Invalid proof bytes")?"INVALID_IMAGE":
+                            "INVALID_SELECTION";
+                        android.util.Log.w("B3PaymentTrace","stage=UPLOAD_LOCAL_REJECT reason="+safe);
+                    }else if ("INTERACTION_PAYMENT_FORM".equals(operation))
+                        android.util.Log.w("B3PaymentTrace","stage=FORM_LOCAL_REJECT");
                     if ("ORDER_SURVEY".equals(operation))
                         android.util.Log.w("B3SurveyAudit","stage=LOCAL_REJECT httpStatus=NONE reason="+rejected.getMessage());
                     try {
