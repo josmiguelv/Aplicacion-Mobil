@@ -139,13 +139,18 @@
     'INTERACTION_MESSAGE','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD','INTERACTION_CHAT_TEXT'
   ]);
   let pendingInteractivePosts=0;
+  // Only the foreground, writable customer chat receives a reserved traffic
+  // allowance. Never change the first/second FORM decision-read priorities.
+  let interactiveChatOpen=false;
+  function setChatPriorityActive(active){interactiveChatOpen=active===true}
   function trafficAllowance(action){
     // Critical order/payment decisions must never wait behind the former
     // six-status reservation. GET responses are authorized by the server,
     // and the server applies its own GET 60/min IP limiter.
     if(action.operation==='INTERACTION_STATUS')
-      return action.background===true?4:(action.wsWake===true?36:30);
-    if(action.background===true)return 7;
+      return interactiveChatOpen?(action.background===true?3:(action.wsWake===true?8:6)):
+        (action.background===true?4:(action.wsWake===true?36:30));
+    if(action.background===true)return interactiveChatOpen?3:7;
     if(CRITICAL_TRAFFIC_OPS.has(action.operation))return 10;
     // Keep noncritical device/availability calls sparse.
     return 7;
@@ -179,7 +184,9 @@
       // Passive tasks must never take the last available slot ahead of a
       // FORM already waiting. Explicit cancel/close isn't marked background.
       if(pendingInteractivePosts>0&&(action.background===true||
-         action.operation==='INTERACTION_DEVICE'||action.operation==='AGENT_AVAILABILITY')){
+         action.operation==='INTERACTION_DEVICE'||action.operation==='AGENT_AVAILABILITY'||
+         (interactiveChatOpen&&action.operation==='INTERACTION_STATUS'&&
+          action.wsWake!==true))){
         if(!priorityBlocked){
           traceTraffic(action,'WAIT_FORM_PRIORITY',recentInteractionCalls().length,0);
           priorityBlocked=true;
@@ -212,7 +219,8 @@
       // Periodic wake permits a waiting GET to adopt WebSocket priority,
       // without creating another GET or bypassing a real HTTP 429 cooldown.
       await new Promise(resolve=>root.setTimeout(resolve,
-        Math.min(statusRead?500:60000,Math.max(20,next-now))));
+        Math.min(statusRead||action.operation==='INTERACTION_CHAT_TEXT'?500:60000,
+          Math.max(20,next-now))));
       // Never send payment after the local clock expires while rate-limited.
       if(['INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation)){
         const current=readInteraction();
@@ -1519,7 +1527,7 @@
   root.b3OrderAvailabilityNativeResponse = onNativeReply;
   root.B3OrderAvailability = Object.freeze({prepare,execute,clear,read,checkConnection,
     checkAgentAvailability,quoteDelivery,prepareInteraction,createInteraction,sendInteractionMessage,readInteraction,readOrderInteraction,archiveConfirmedInteraction,
-    pollInteraction,newChatMessageKey:uuid,sendCustomerChatText,cancelInteraction,closeCommunication,queueCommunicationClose,flushCommunicationCloses,isCommunicationCloseConfirmed,requestCancelWhenRecovered,registerPersonalDevice,startLocalPaymentWindow,beginPaymentWait,readPaymentWait,
+    pollInteraction,newChatMessageKey:uuid,sendCustomerChatText,cancelInteraction,closeCommunication,queueCommunicationClose,flushCommunicationCloses,isCommunicationCloseConfirmed,requestCancelWhenRecovered,registerPersonalDevice,setChatPriorityActive,startLocalPaymentWindow,beginPaymentWait,readPaymentWait,
     submitOrderSurvey,readTrackingMessages,uploadPaymentReceipt,preparePaymentConfirmation,sendPaymentConfirmation,pollPaymentConfirmation,
     rejectedStores,markRejectedStore,dismissRejectedInteraction,eraseLocalIdentity});
 })(window);
