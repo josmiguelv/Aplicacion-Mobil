@@ -4180,10 +4180,21 @@ function chatUnreadIds(id){
  return b3ChatUnreadIds.get(id);
 }
 function syncChatUnreadButton(){
- const button=root.querySelector('.persistent-chat');
- if(!button)return;
  const current=window.B3OrderAvailability?.readInteraction?.();
  const count=chatUnreadIds(current?.interactionId).length;
+ let button=root.querySelector('.persistent-chat');
+ // The home/catalogue deliberately has no permanent chat FAB. Surface one
+ // only for a real unread advisor reply so the customer can notice it while
+ // browsing products, then remove it after the chat is opened.
+ if(!button&&count>0&&st.stage==='app'){
+  button=document.createElement('button');
+  button.type='button';button.className='persistent-chat';
+  button.dataset.screen='chat';button.dataset.unreadOnly='1';
+  button.innerHTML=ic('chat',23);
+  root.appendChild(button);
+ }
+ if(!button)return;
+ if(count===0&&button.dataset.unreadOnly==='1'){button.remove();return}
  const label=count?'Abrir chat. '+count+' mensaje'+(count===1?' nuevo':'s nuevos')+' del asesor':'Abrir chat flotante';
  button.setAttribute('aria-label',label);
  let badge=button.querySelector('.b3-chat-unread-count');
