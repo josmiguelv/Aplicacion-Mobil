@@ -2075,13 +2075,13 @@ window.b3GoogleAuthResult=reply=>{
   if(!st.profile.email)st.profile.email=st.authGoogleEmail;
   save();
   if(pending)enterApp();
-  else if((st.stage==='app'&&st.tab==='cuenta')||st.stage==='login')render();
+  else if(st.stage==='app'||st.stage==='login')render();
   return;
  }
  if(reply?.status==='SIGNED_OUT'){
   if(st.authProvider==='google'){
    st.registered=false;st.authProvider='';st.authUid='';
-   st.authDisplayName='';st.authGoogleEmail='';save();
+   st.authDisplayName='';st.authGoogleEmail='';delete st.greetingLastOrder;delete st.greetingProfileOwner;save();
    if(st.stage==='login'||st.stage==='app')render();
   }
   return;
@@ -2357,12 +2357,31 @@ function headerAddress(){
  if(pickupConfigured()&&store)return {label:'Retiro en:',line1:store.name,line2:[store.address,straightDistanceKm(store)].filter(Boolean).join(' · ')};
  return {label:'¿Para dónde hoy?',line1:'Configura tu entrega o recojo',line2:''};
 }
+function greetingIdentity(){
+ if(st.authProvider==='google')return st.registered&&st.authUid?'google:'+st.authUid:'';
+ if(st.authProvider==='local-phone')return st.registered&&st.profile.phone?'phone:'+st.profile.phone:'';
+ return st.authProvider==='guest'?'guest':'';
+}
+function rememberGreetingOrder(entry){
+ const owner=greetingIdentity(),name=entry?.body?.customer?.firstName;
+ if(owner&&typeof name==='string'&&name.trim()){
+  st.greetingLastOrder={owner,name:name.trim().slice(0,60)};
+  save();
+ }
+}
+function greetingFirstName(){
+ const owner=greetingIdentity();if(!owner)return '';
+ const candidates=[st.authProvider==='google'?st.authDisplayName:'',st.greetingProfileOwner===owner?st.profile.first:'',st.greetingLastOrder?.owner===owner?st.greetingLastOrder.name:''];
+ for(const value of candidates){const name=String(value||'').trim().split(/\s+/)[0];if(name&&/^[\p{L}\p{M}][\p{L}\p{M}'’\-]*$/u.test(name))return name.slice(0,32);}
+ return '';
+}
 function fulfillmentHeader(){
  const value=headerAddress();
  const modeLabel=st.mode==='delivery'?'Delivery':st.mode==='pickup'?'Recojo en tienda':'Elegir modalidad';
  return `<header class="b3-compact-header">
    <img class="b3-header-logo" src="images/pollosb3-header-logo.png" alt="Pollos B3">
-   <div class="b3-header-location-group">
+   <div class="b3-header-location-group" style="min-width:0">
+    <div style="font-size:19px;font-weight:800;line-height:1.2;margin:0 0 5px;overflow-wrap:anywhere">¡Hola${greetingFirstName()?', '+esc(greetingFirstName()):''}! <span aria-hidden="true">👋</span></div>
     <div class="b3-header-topline">
      <span class="b3-destination-label">${esc(value.label)}</span>
      <button class="b3-fulfillment-pill" type="button" data-open-fulfillment="1" aria-label="Modalidad actual: ${esc(modeLabel)}. Cambiar modalidad de entrega">
@@ -3788,7 +3807,7 @@ function recordVerifiedPickupOrder(entry){
   code:orderPublicCode(entry),ts:Date.now(),status:'ACCEPTED',paymentStatus:'ACCEPTED',
   mode:'pickup',storeId:entry.body.storeId,total,paymentApprovedAt:Date.now(),
   items:entry.body.items.map(x=>({id:'api:'+x.productId,qty:x.quantity}))});
- save();vibrateConfirmedOrderStage('ACCEPTED');clearApprovedOrderBasket(entry);return true;
+ rememberGreetingOrder(entry);save();vibrateConfirmedOrderStage('ACCEPTED');clearApprovedOrderBasket(entry);return true;
 }
 function recordVerifiedPaymentOrder(entry){
  const approval=entry?.paymentConfirmation;
@@ -3829,6 +3848,7 @@ function recordVerifiedPaymentOrder(entry){
   district:entry.body.customer?.district||'',
   demo:false,deliveredAt:null,favoritePromptDone:false,reviewDismissed:false
  });
+ rememberGreetingOrder(entry);
  save(); // Persist the confirmed order before changing the checkout basket.
  vibrateConfirmedOrderStage('ACCEPTED');
  clearApprovedOrderBasket(entry);
@@ -4851,6 +4871,7 @@ function saveProfile(){
  if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return toast('Verifica el correo electrónico');
  if(birthday&&(birthday>new Date().toISOString().slice(0,10)||!/^\d{4}-\d{2}-\d{2}$/.test(birthday)))return toast('Fecha de nacimiento inválida');
  st.profile={...st.profile,first,last,phone,email,birthday,marketingConsent:!!document.getElementById('profile-marketing')?.checked};
+ st.greetingProfileOwner=greetingIdentity();
  save();nav('cuenta');toast('Perfil actualizado en este dispositivo');
 }
 const b3FrequentlyAsked=[
@@ -5641,7 +5662,7 @@ if(b.hasAttribute('data-reservation-retry')){if(reservationQuoteBusy)return;rese
  if(b.hasAttribute('data-google-login')){if(googleSignInPending)return;if(!window.AndroidBridge?.signInWithGoogle){toast('El acceso con Google requiere actualizar Android.');return}googleSignInPending=true;render();window.AndroidBridge.signInWithGoogle();return}
 
 if(b.hasAttribute('data-phone-continue')){let phone;try{phone=readPhoneFields('signin-value')}catch(error){return toast(error.message)}if(st.authProvider==='google')window.AndroidBridge?.signOutGoogle?.();st.registered=true;st.authProvider='local-phone';st.authUid='';st.authDisplayName='';st.authGoogleEmail='';st.profile.phone=phone;save();enterApp();return}
-if(b.hasAttribute('data-logout')){if(st.authProvider==='google'){window.AndroidBridge?.signOutGoogle?.();return}st.registered=false;st.authProvider='';st.authUid='';save();render();return}
+if(b.hasAttribute('data-logout')){if(st.authProvider==='google'){window.AndroidBridge?.signOutGoogle?.();return}st.registered=false;st.authProvider='';st.authUid='';delete st.greetingLastOrder;delete st.greetingProfileOwner;save();render();return}
 if(b.dataset.openmaps){if(window.AndroidBridge?.openMaps)window.AndroidBridge.openMaps(b.dataset.openmaps);else window.open(b.dataset.openmaps,'_blank');return}
 if(b.hasAttribute('data-clear')){
  void confirmB3({title:'¿Eliminar datos locales?',
