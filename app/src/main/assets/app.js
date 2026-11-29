@@ -3882,7 +3882,8 @@ function chatTranscript(){
    const date=Date.parse(msg.createdAt);
    if(!Number.isFinite(date))continue;
    seen.add(msg.id);
-   lines.push({kind:'advisor',text:msg.text,time:date,order:50});
+   const imageUrl=msg.type==='IMAGE'?window.B3ChatImageContract.safeImageUrl(msg.imageUrl):null;
+  lines.push({kind:'advisor',text:msg.text,time:date,order:50,...(imageUrl?{imageUrl}:{})});
  }
  const seenCustomer=new Set();
  for(const msg of [...confirmedChatMessages(entry.interactionId),...(b3ChatSent.get(entry.interactionId)||[])]){
@@ -3897,7 +3898,10 @@ function chatTranscript(){
    const who=line.kind==='customer'?'Tú':line.kind==='advisor'?'Asesor de la sede':line.kind==='live'?'En proceso':'Pollos B3 · Sistema';
    return '<div class="b3-chat-line '+(line.kind==='customer'?'customer':line.kind==='advisor'?'advisor':line.kind==='live'?'live':'system')+'">'+
     '<div class="b3-chat-author">'+esc(who)+'<time>'+esc(clock)+'</time></div>'+
-    '<p>'+esc(line.text)+'</p></div>';
+    (line.imageUrl?
+      '<button type="button" class="b3-chat-photo-button" data-chat-image="'+esc(line.imageUrl)+'" aria-label="Ampliar imagen del asesor"><img src="'+esc(line.imageUrl)+'" alt="Imagen enviada por el asesor" loading="lazy" referrerpolicy="no-referrer"></button>'+
+      (line.text&&line.text!=='📷 Imagen'?'<p>'+esc(line.text)+'</p>':''):
+      '<p>'+esc(line.text)+'</p>')+'</div>';
  }).join('');
 }
 function chatStatusLine(){
@@ -3954,6 +3958,23 @@ function openChatOverlay(id=null){
  layer.innerHTML='<div class="b3-chat-modal-backdrop" data-chat-close="1" aria-hidden="true"></div>'+
   '<section class="b3-chat-panel" role="dialog" aria-modal="true" aria-label="Seguimiento del pedido">'+chat()+'</section>';
  layer.addEventListener('click',event=>{
+  const viewerClose=event.target.closest('[data-chat-photo-close]');
+  if(viewerClose&&layer.contains(viewerClose)){
+   layer.querySelector('.b3-chat-photo-viewer')?.remove();return;
+  }
+  const photo=event.target.closest('[data-chat-image]');
+  if(photo&&layer.contains(photo)){
+   const url=window.B3ChatImageContract.safeImageUrl(photo.getAttribute('data-chat-image'));
+   if(!url)return;
+   layer.querySelector('.b3-chat-photo-viewer')?.remove();
+   const viewer=document.createElement('div');
+   viewer.className='b3-chat-photo-viewer';
+   viewer.innerHTML='<div class="b3-chat-photo-viewer-backdrop" data-chat-photo-close="1"></div>'+
+    '<div class="b3-chat-photo-viewer-content" role="dialog" aria-modal="true" aria-label="Imagen del asesor">'+
+    '<button type="button" data-chat-photo-close="1" aria-label="Cerrar imagen">Cerrar ×</button>'+
+    '<img src="'+esc(url)+'" alt="Imagen del asesor ampliada" referrerpolicy="no-referrer"></div>';
+   layer.appendChild(viewer);viewer.querySelector('button')?.focus();return;
+  }
   const action=event.target.closest('[data-chat-close],[data-checkout-return]');
   if(!action||!layer.contains(action))return;
   if(action.hasAttribute('data-chat-close')){closeChatOverlay();return}
