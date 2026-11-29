@@ -396,7 +396,7 @@ function paymentImageUrl(method){
 function pickupPaymentReady(){
  const e=window.B3OrderAvailability?.readInteraction?.();
  return st.mode==='pickup'&&e?.orderForm?.title==='VALIDACIÓN DE RECOJO'&&
-  e.body?.storeId===st.store&&e.status==='ACCEPTED'&&e.agentDecision==='ACCEPTED'&&
+  e.body?.storeId===st.store&&window.B3OrderAvailability.hasOrderApproval(e)&&
   e.messageDelivered===true&&Date.parse(e.paymentExpiresAt||'')>Date.now();
 }
 function pickupPaymentForm(imageUrl=''){
@@ -845,8 +845,8 @@ function orderItemsSignature(items){
 // Immutable creation snapshot, not the live cart or editable profile.
 // Only use this after a verified interaction acceptance.
 function acceptedInteractionSnapshot(entry){
- if(!entry?.interactionId||entry.status!=='ACCEPTED'||entry.agentDecision!=='ACCEPTED'||
-    !entry.agentMessageId||!entry.body?.storeId||!Array.isArray(entry.body?.items)||
+ if(!entry?.interactionId||!window.B3OrderAvailability.hasOrderApproval(entry)||
+    (entry.orderApprovalSource!=='PUBLISHED_POLICY'&&!entry.agentMessageId)||!entry.body?.storeId||!Array.isArray(entry.body?.items)||
     !entry.body.items.length||typeof entry.fingerprint!=='string')
   throw Error('No existe una aceptación identificada para esta solicitud.');
  let original;
@@ -1242,7 +1242,7 @@ function scheduleAgentDecisionPoll(delay=2000){
  if(agentDecisionPolling||acceptedQuotePaused)return;
  const entry=window.B3OrderAvailability?.readInteraction?.();
  syncOrderSocket(entry);
- if(entry?.status==='ACCEPTED'&&entry.agentDecision==='ACCEPTED'&&
+ if(window.B3OrderAvailability.hasOrderApproval(entry)&&
     st.stage!=='availability'&&(st.stage!=='chat'||!!entry.paymentExpiresAt))return;
  if(!['PENDING','ACCEPTED','SUBMITTING'].includes(entry?.status))return;
  if(entry.status!=='SUBMITTING'&&!entry.interactionId)return;
@@ -1258,7 +1258,7 @@ async function completeAcceptedQuote(entry){
  deliveryValidationStep='RECUPERANDO_PEDIDO_ACEPTADO';
  // A verified agent ACCEPTED decision proves the interaction reached the agent.
  // FORM delivery acknowledgement may arrive later and must not block checkout.
- if(entry.agentDecision!=='ACCEPTED')throw Error('Esperando la aceptación verificada del asesor.');
+ if(!api.hasOrderApproval(entry))throw Error('Esperando la aceptación del pedido.');
  // An already approved order keeps its original catalog revision and price.
  // New catalog publications must not invalidate a frozen interaction quote.
  const selected=shops.find(s=>s.id===entry.body.storeId);
@@ -1345,11 +1345,12 @@ function revealVerifiedResponse(entry,kind,decision){
  }
 }
 async function pollAgentDecision(wsWake=false,verifiedStatus=null){
- const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
+ const api=window.B3OrderAvailability;
+ let entry=api?.readInteraction?.();
  if(agentDecisionPolling||checkoutCancelInFlight||
     !['PENDING','ACCEPTED','SUBMITTING'].includes(entry?.status)||
     (entry.status!=='SUBMITTING'&&!entry.interactionId))return;
- if(entry.status==='ACCEPTED'&&entry.agentDecision==='ACCEPTED'&&
+ if(api.hasOrderApproval(entry)&&
     st.stage!=='availability'&&(st.stage!=='chat'||!!entry.paymentExpiresAt))return;
  agentDecisionPolling=true;
  let retryMs=2000;
@@ -1382,7 +1383,10 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
    }
    ensureFormDelivery(entry);
   }
-  if(entry.status==='ACCEPTED'&&entry.agentDecision==='ACCEPTED'){
+  if(entry.messageDelivered===true&&entry.orderAcceptanceRequired===false){
+   entry=api.applyOrderAcceptancePolicy(entry)||entry;
+  }
+  if(api.hasOrderApproval(entry)){
    if(entry.orderForm?.title==='VALIDACIÓN DE RECOJO'){
     if(entry.messageDelivered===true)completeAcceptedPickup(entry);
     else ensureFormDelivery(entry);
@@ -1652,7 +1656,7 @@ async function requestBackendOrderAvailability({address,district,run,silent}){
  if(!active())return false;
  const entry=api.prepareInteraction({appId:APP_ID,storeId:selected.id,catalogRevision:publishedRevision,
   items:publishedOrderItems(),address,district,customer:deliveryRequestCustomer(address,district),
-  orderForm:deliveryOrderTicketForm(address,district)});
+  orderForm:deliveryOrderTicketForm(address,district),orderAcceptanceRequired:publishedOrderAcceptance.enabled});
  deliveryAvailability={status:'CREATE_UNCERTAIN',storeName:selected.name,candidateNames:[],
   message:'Enviando la solicitud. Continuaremos automáticamente cuando el local responda.'};
  render();
@@ -3414,7 +3418,7 @@ function availability(){
  const pickupEntry=window.B3OrderAvailability?.readInteraction?.();
  if(st.mode==='pickup'&&pickupEntry?.orderForm?.title==='VALIDACIÓN DE RECOJO'){
   const status=pickupEntry.status;
-  const accepted=status==='ACCEPTED'&&pickupEntry.agentDecision==='ACCEPTED'&&pickupEntry.messageDelivered===true;
+  const accepted=window.B3OrderAvailability.hasOrderApproval(pickupEntry)&&pickupEntry.messageDelivered===true;
   const rejected=status==='REJECTED'||status==='CANCELLED'||status==='EXPIRED';
   const store=shops.find(x=>x.id===pickupEntry.body?.storeId);
   if(!accepted&&!rejected)return pickupAgentWaitView(pickupEntry);
@@ -4062,7 +4066,9 @@ async function submitPickupRequest(){
    catalogRevision:publishedRevision,items,customer:{
     firstName:String(st.profile.first||'').trim(),lastName:String(st.profile.last||'').trim(),
     phone:internationalMobile(st.profile.phone),mode:'pickup'
-   },orderForm:form});
+   },orderForm:form,orderAcceptanceRequired:publishedOrderAcceptance.enabled});
+  const availability=await api.checkAgentAvailability({appId:APP_ID,storeId:selected.id});
+  if(!availability.available)throw Error('La tienda seleccionada no tiene un agente disponible en este momento.');
   await api.createInteraction(entry);
   const current=api.readInteraction?.()||entry;
   if(current.interactionId&&current.messageDelivered!==true)ensureFormDelivery(current);
@@ -4078,7 +4084,7 @@ async function submitPickupRequest(){
 }
 function completeAcceptedPickup(entry){
  const transitionStarted=performance.now();
- if(entry?.status!=='ACCEPTED'||entry.agentDecision!=='ACCEPTED'||entry.messageDelivered!==true)return;
+ if(!window.B3OrderAvailability.hasOrderApproval(entry)||entry.messageDelivered!==true)return;
  if(st.mode!=='pickup'||entry.body?.storeId!==st.store)return;
  const api=window.B3OrderAvailability;
  try{
@@ -4457,7 +4463,7 @@ function finishTerminalOrderCommunication(interactionId){
  syncOrderSocket(window.B3OrderAvailability?.readInteraction?.());
 }
 function chatWritable(entry){
- if(!entry||entry.agentDecision!=='ACCEPTED'||entry.status!=='ACCEPTED'||
+ if(!window.B3OrderAvailability.hasOrderApproval(entry)||
     !entry.interactionId||['CLOSED','RESOLVED'].includes(entry.operationalConversationStatus)||
     b3ChatClosedByServer.has(entry.interactionId)||
     b3TerminalChatIds.has(entry.interactionId)||
