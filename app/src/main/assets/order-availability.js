@@ -452,7 +452,7 @@
     const current=readInteraction();
     if(!entry||!current||current.interactionId!==entry.interactionId||
        current.idempotencyKey!==entry.idempotencyKey)return entry;
-    for(const key of ['messageDelivered','orderFormAcknowledgedAt','messageIdempotencyKey','messageRetryAt',
+    for(const key of ['messageDelivered','orderFormAcknowledgedAt','orderAcceptanceDeadline','orderAcceptanceExpired','messageIdempotencyKey','messageRetryAt',
       'message429Attempts','messageDeliveryUncertain','messageDeliveryBlocked','paymentConfirmation','receiptUpload',
       'paymentStartedAt','paymentExpiresAt','paymentDurationMinutes','paymentClockSource','personalPushRegistered']){
       if(Object.prototype.hasOwnProperty.call(current,key))entry[key]=current[key];
@@ -545,6 +545,12 @@
         returnedType==='FORM'?'FORM':returnedType==='TEXT'?'TEXT':'OTHER',outcome);
     }catch(_){/* Diagnostics cannot interrupt checkout. */}
   }
+  function expireOrderAcceptance(entry){
+    const latest=readInteraction();
+    if(!latest||latest.interactionId!==entry?.interactionId||latest.idempotencyKey!==entry.idempotencyKey||latest.status!=='PENDING'||latest.orderAcceptanceRequired!==true||!Number.isFinite(latest.orderAcceptanceDeadline)||Date.now()<latest.orderAcceptanceDeadline)return false;
+    queueCommunicationClose(latest,'CLIENT_CANCELLED');
+    latest.orderAcceptanceExpired=true;latest.status='EXPIRED';persistInteraction(latest);return true;
+  }
   function hasOrderApproval(entry){
     return entry?.status==='ACCEPTED'&&(entry.agentDecision==='ACCEPTED'||
       (entry.orderApprovalSource==='PUBLISHED_POLICY'&&entry.orderAcceptanceRequired===false&&entry.messageDelivered===true));
@@ -556,7 +562,7 @@
     latest.status='ACCEPTED';latest.orderApprovalSource='PUBLISHED_POLICY';
     return persistInteraction(latest);
   }
-  function prepareInteraction({appId,storeId,catalogRevision,items,address,district,customer,orderForm,orderAcceptanceRequired=true}) {
+  function prepareInteraction({appId,storeId,catalogRevision,items,address,district,customer,orderForm,orderAcceptanceRequired=true,orderAcceptanceMinutes=null,orderTriedStores=[]}) {
     if(typeof appId!=='string'||!UUID.test(storeId)||
       !Number.isSafeInteger(catalogRevision)||catalogRevision<1||
       !Array.isArray(items)||items.length<1||items.length>50||
@@ -626,6 +632,8 @@
       ...(formSnapshot?{orderForm:formSnapshot}:{}),
       idempotencyKey:creationKey,messageIdempotencyKey:formKey,
       interactionId:null,status:'PREPARED',createdAt:now,orderAcceptanceRequired:orderAcceptanceRequired!==false,
+      orderAcceptanceMinutes:Number.isInteger(orderAcceptanceMinutes)&&orderAcceptanceMinutes>0?orderAcceptanceMinutes:null,
+      orderTriedStores:[...new Set(orderTriedStores.filter(id=>UUID.test(id)))],
       activity:[{type:'prepared',at:now}]});
   }
   async function createInteraction(entry) {
@@ -766,6 +774,7 @@
     entry.messageDelivered=true;
     // Record the real FORM acknowledgement once, not the CREATE or agent reply.
     if(!Number.isFinite(entry.orderFormAcknowledgedAt))entry.orderFormAcknowledgedAt=Date.now();
+    if(entry.orderAcceptanceRequired===true&&Number.isInteger(entry.orderAcceptanceMinutes)&&entry.orderAcceptanceMinutes>0&&!Number.isFinite(entry.orderAcceptanceDeadline))entry.orderAcceptanceDeadline=entry.orderFormAcknowledgedAt+entry.orderAcceptanceMinutes*60000;
     delete entry.messageRetryAt;
     delete entry.message429Attempts;
     persistInteraction(entry);
@@ -864,6 +873,7 @@
       throw Error('La respuesta del asesor no coincide con esta interacción.');
     // FORM delivery state can have changed while the status GET was in flight.
     syncFormDeliveryState(entry);
+    if(entry.orderAcceptanceExpired||isCommunicationCloseConfirmed(entry.interactionId))return {decision:null,clientStatus:'EXPIRED'};
     // The Administrator returns only verified OUTBOUND conversation messages.
     // Never replace a verified snapshot after a transient history-read outage.
     if(data.messagesAvailable===true)
@@ -1554,7 +1564,7 @@
   }
   root.b3OrderAvailabilityNativeResponse = onNativeReply;
   root.B3OrderAvailability = Object.freeze({prepare,execute,clear,read,checkConnection,
-    hasOrderApproval,applyOrderAcceptancePolicy,checkAgentAvailability,quoteDelivery,prepareInteraction,createInteraction,sendInteractionMessage,readInteraction,readOrderInteraction,archiveConfirmedInteraction,
+    expireOrderAcceptance,hasOrderApproval,applyOrderAcceptancePolicy,checkAgentAvailability,quoteDelivery,prepareInteraction,createInteraction,sendInteractionMessage,readInteraction,readOrderInteraction,archiveConfirmedInteraction,
     pollInteraction,newChatMessageKey:uuid,sendCustomerChatText,cancelInteraction,closeCommunication,queueCommunicationClose,flushCommunicationCloses,isCommunicationCloseConfirmed,requestCancelWhenRecovered,registerPersonalDevice,setChatPriorityActive,startLocalPaymentWindow,beginPaymentWait,readPaymentWait,
     submitOrderSurvey,readTrackingMessages,uploadPaymentReceipt,preparePaymentConfirmation,sendPaymentConfirmation,pollPaymentConfirmation,
     rejectedStores,markRejectedStore,dismissRejectedInteraction,eraseLocalIdentity});
