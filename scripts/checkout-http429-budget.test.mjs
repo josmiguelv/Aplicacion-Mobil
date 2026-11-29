@@ -17,7 +17,7 @@ const block=src.slice(start,end)
 const sharedCode=src.slice(sharedStart,sharedEnd)
 
 function harness({manualTimers=false,responder=async()=>({status:200,data:{}})}={}){
- const saved=new Map(),traces=[],traffic=[],calls=[],timers=[]
+ const saved=new Map(),traces=[],traffic=[],calls=[],timers=[],events=[]
  let clock=1000000
  class FakeDate extends Date {static now(){return clock}}
  const window={
@@ -33,7 +33,9 @@ function harness({manualTimers=false,responder=async()=>({status:200,data:{}})}=
   setTimeout:(fn,ms)=>{
    if(manualTimers)timers.push({at:clock+ms,fn})
    else {clock+=ms;queueMicrotask(fn)}
-  }
+  },
+  CustomEvent:class{constructor(type,{detail}){this.type=type;this.detail=detail}},
+  dispatchEvent:event=>events.push(event)
  }
  const ctx={
   root:window,Date:FakeDate,console:{info(){}},
@@ -42,7 +44,7 @@ function harness({manualTimers=false,responder=async()=>({status:200,data:{}})}=
    paymentExpiresAt:new Date(clock+300000).toISOString()}),
   nativeRequestRaw:async(action)=>{calls.push(action.operation);return responder(action)},
  }
- vm.runInNewContext(block+'\nthis.wait=waitForTrafficBudget;this.request=nativeRequest;this.calls=recentInteractionCalls;this.allowance=trafficAllowance;',ctx)
+ vm.runInNewContext(block+'\nthis.wait=waitForTrafficBudget;this.request=nativeRequest;this.calls=recentInteractionCalls;this.allowance=trafficAllowance;this.chatPriority=setChatPriorityActive;',ctx)
  // The shared-status implementation is evaluated in another isolated VM:
  // provide the already compiled nativeRequest explicitly, not a global.
  ctx.nativeRequest=ctx.request
@@ -54,8 +56,8 @@ function harness({manualTimers=false,responder=async()=>({status:200,data:{}})}=
   for(let i=0;i<8;i++)await Promise.resolve()
  }
  return {wait:ctx.wait,request:ctx.request,requests:calls,readCalls:ctx.calls,
-  sharedStatus:ctx.sharedStatus,allowance:ctx.allowance,
-  traces,traffic,now:()=>clock,advance,queue:timers}
+  sharedStatus:ctx.sharedStatus,allowance:ctx.allowance,chatPriority:ctx.chatPriority,
+  traces,traffic,events,now:()=>clock,advance,queue:timers}
 }
 const status={operation:'INTERACTION_STATUS'}
 const important=['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_RECEIPT_UPLOAD','INTERACTION_PAYMENT_FORM']
@@ -351,7 +353,7 @@ test('chat sends have commercial priority and no redundant GET before POST',asyn
  assert.ok(!app.includes('async function verifyChatStillOpen('))
  assert.ok(!area.includes('verifyChatStillOpen('))
  assert.ok(area.includes('sendCustomerChatText(latest,text,key)'))
- assert.ok(area.includes('b3ChatSending.set(id,{id:key,text,at:sentAt})'))
+ assert.ok(area.includes('b3ChatSending.set(id,{id:key,text,at:sentAt,state:'))
  assert.ok(area.includes('b3ChatSending.delete(id)'))
  assert.ok(area.includes("b3FlowTrace('CHAT_SEND_ACK'"))
  const h=harness()
@@ -678,4 +680,116 @@ test('receipt preview chooses signed server image after HTTP 201 and gracefully 
  assert.match(app,/root\.addEventListener\('error',event=>\{/)
  assert.match(app,/image\.style\.display='none'/)
  assert.match(app,/notice\.style\.display='block'/)
+})
+
+test('foreground chat reserves GET capacity so customer text does not wait behind polling',async()=>{
+ const h=harness()
+ h.chatPriority(true)
+ assert.equal(h.allowance(status),6)
+ assert.equal(h.allowance({...status,wsWake:true}),8)
+ assert.equal(h.allowance({...status,background:true}),3)
+ for(let i=0;i<6;i++)await h.wait(status)
+ const before=h.now()
+ await h.request({operation:'INTERACTION_CHAT_TEXT'})
+ assert.equal(h.now(),before,'one chat POST must proceed after six verified GETs')
+ for(let i=0;i<2;i++)await h.wait({...status,wsWake:true})
+ await h.request({operation:'INTERACTION_CHAT_TEXT'})
+ assert.equal(h.now(),before,'second customer text has its own reserved budget slot')
+ assert.equal(h.readCalls(h.now()).length,10)
+ assert.equal(h.allowance({operation:'INTERACTION_CHAT_TEXT'}),10)
+ h.chatPriority(false)
+ assert.equal(h.allowance(status),30,'do not slow first/second FORM decision reads outside chat')
+})
+
+test('local chat send visibly distinguishes queued POST from HTTP transmission',async()=>{
+ const h=harness()
+ for(let i=0;i<10;i++)await h.wait({operation:'INTERACTION_CREATE'})
+ const sent=await h.request({operation:'INTERACTION_CHAT_TEXT'})
+ assert.equal(sent.status,200)
+ const stages=h.events.filter(x=>x.type==='b3-chat-send-traffic').map(x=>x.detail.state)
+ assert.deepEqual(stages,['QUEUED','HTTP_START'])
+ assert.ok(h.traffic.some(x=>x.operation==='INTERACTION_CHAT_TEXT'&&x.stage==='WAIT_SHARED'))
+ assert.ok(app.includes("window.addEventListener('b3-chat-send-traffic'"))
+ assert.ok(app.includes("Tú · Esperando turno de envío"))
+ assert.ok(app.includes("Tú · Enviando"))
+})
+
+function verifiedReplyNotificationHarness(){
+ const start=app.indexOf("const B3_CHAT_OBSERVED_KEY='b3-chat-observed-advisor-ids-v1'")
+ const end=app.indexOf('const b3ChatPendingRefresh=new Set();',start)
+ assert.ok(start>0&&end>start)
+ const state=new Map(),vibrations=[],status=[]
+ const id='c8c5751e-cf2d-4f21-a786-6308923d4e9b'
+ const oldId='61fb3073-6dbc-47d4-8a8b-d50d108faf3d'
+ const newerId='d6f8e673-d594-4ca4-8b44-86d88b9b5e02'
+ const latestId='e8ca2c8c-94f1-4392-878e-62d5951e1a08'
+ const entry={interactionId:id,status:'ACCEPTED',agentDecision:'ACCEPTED',agentMessages:[]}
+ let badge=null
+ const button={
+  labels:[],setAttribute(k,v){this.labels.push({k,v})},
+  querySelector:()=>badge,
+  appendChild(node){badge=node}
+ }
+ const root={querySelector:()=>button}
+ const document={visibilityState:'visible',createElement:()=>({className:'',
+  setAttribute(){},remove(){badge=null}})}
+ const ctx={root,document,localStorage:{
+   getItem:k=>state.get(k)??null,setItem:(k,v)=>state.set(k,String(v))
+  },window:{AndroidBridge:{vibrateChatReply:()=>vibrations.push('once')},
+   B3OrderAvailability:{readInteraction:()=>entry}},
+  chatOverlay:null,chatEntry:()=>entry,b3FlowTrace:stage=>status.push(stage),
+  navigator:{vibrate:()=>{throw Error('native bridge expected')}}
+ }
+ vm.runInNewContext(app.slice(start,end)+
+  '\nthis.observe=observeVerifiedAdvisorMessages;this.unread=chatUnreadIds;this.markSeen=markChatRepliesSeen;',ctx)
+ const msg=(id,text='Respuesta del asesor')=>({id,text})
+ return {ctx,entry,id,state,vibrations,status,button,oldId,newerId,latestId,
+  msg,observe:ctx.observe,unread:ctx.unread,markSeen:ctx.markSeen}
+}
+
+test('verified advisor reply vibrates once and increments unread badge only once per messageId',()=>{
+ const h=verifiedReplyNotificationHarness()
+ h.observe(h.entry,[h.msg(h.oldId)],{realtime:false}) // historic snapshot
+ assert.equal(h.vibrations.length,0)
+ assert.equal(h.unread(h.id).length,0)
+ h.observe(h.entry,[h.msg(h.oldId),h.msg(h.newerId)],{realtime:true})
+ assert.equal(h.vibrations.length,1)
+ assert.deepEqual(Array.from(h.unread(h.id)),[h.newerId])
+ assert.ok(h.button.labels.some(x=>x.k==='aria-label'&&x.v.includes('1 mensaje nuevo')))
+ h.observe(h.entry,[h.msg(h.oldId),h.msg(h.newerId)],{realtime:true})
+ assert.equal(h.vibrations.length,1,'duplicate WSS sync never vibrates again')
+ h.observe(h.entry,[h.msg(h.oldId),h.msg(h.newerId),h.msg(h.latestId)],{realtime:true})
+ assert.equal(h.vibrations.length,2)
+ assert.equal(h.unread(h.id).length,2)
+ h.markSeen(h.id)
+ assert.equal(h.unread(h.id).length,0)
+ assert.ok(h.status.every(x=>x==='CHAT_AGENT_REPLY_NEW'))
+ assert.ok(![...h.state.values()].some(v=>v.includes('Respuesta del asesor')),
+  'do not persist full message text in notification metadata')
+})
+
+test('chat already open vibrates once for new advisor reply but does not mark unread',()=>{
+ const h=verifiedReplyNotificationHarness()
+ h.observe(h.entry,[h.msg(h.oldId)],{realtime:false})
+ h.ctx.chatOverlay={}
+ h.observe(h.entry,[h.msg(h.oldId),h.msg(h.newerId)],{realtime:true})
+ assert.equal(h.vibrations.length,1)
+ assert.equal(h.unread(h.id).length,0)
+ h.ctx.document.visibilityState='hidden'
+ h.observe(h.entry,[h.msg(h.oldId),h.msg(h.newerId),h.msg(h.latestId)],{realtime:true})
+ assert.equal(h.vibrations.length,1,'no vibration while WebView is hidden')
+})
+
+test('Android receives advisor WSS hints while overlay is closed and keeps badges isolated',()=>{
+ assert.match(app,/const eligibleBackground=!chatOverlay&&activeChat\?\.interactionId===payload\.interactionId/)
+ assert.match(app,/fetchOrderChatMessages\(id,\{wsWake:true,realtime,/)
+ assert.match(app,/observeVerifiedAdvisorMessages\(entry,result\.messages,\{realtime\}\)/)
+ assert.match(app,/markChatRepliesSeen\(entry\?\.interactionId\)/)
+ assert.match(app,/setChatPriorityActive\?\.\(chatWritable\(entry\)\)/)
+ assert.match(app,/setChatPriorityActive\?\.\(false\)/)
+ assert.match(app,/syncChatUnreadButton\(\);if\(st\.stage==='app'/)
+ assert.match(java,/@JavascriptInterface public void vibrateChatReply\(\)/)
+ assert.match(java,/VibrationEffect\.createOneShot\(/)
+ const css=readFileSync(new URL('../app/src/main/assets/styles.css',import.meta.url),'utf8')
+ assert.match(css,/\.persistent-chat \.b3-chat-unread-count/)
 })
