@@ -3722,7 +3722,7 @@ function paymentProofPreview(){
  const previewSrc=uploaded?receipt.imageUrl:receiptPreviewUrl;
  const busyLabel=paymentFormPhase==='upload'?'Subiendo comprobante…':
    paymentFormPhase==='prepare'?'Preparando formulario…':'Enviando formulario…';
- return '<div class="page">'+heading('Confirmar pago','paymentInstructions')+personalCheckoutTimeHtml()+
+ return '<div class="page">'+heading('Confirmar pago','paymentInstructions')+b3PaymentArtwork(true)+personalCheckoutTimeHtml()+
  '<p class="sub">Adjunta el comprobante JPG/PNG (máximo 4 MB). La sede lo validará después de recibirlo.</p>'+
  (!uploaded?'<div class="b3-receipt-picker"><label for="b3-payment-proof" class="b3-receipt-select">Seleccionar imagen del comprobante</label><input type="file" id="b3-payment-proof" class="b3-receipt-input" accept="image/jpeg,image/png" '+(paymentFormBusy?'disabled':'')+'></div>':'')+
  '<div class="b3-receipt-selection" role="status" aria-live="polite">'+esc(receiptLabel)+'</div>'+
@@ -3745,7 +3745,7 @@ function brandedWaitIcon(kind='store'){
 }
 function b3PaymentArtwork(approved=false){
  const file=approved?'b3_payment_confirmed.webp':'b3_wait_payment.webp';
- const alt=approved?'Pollos B3 · Pago confirmado':'Pollos B3 · Esperando confirmación de pago';
+ const alt=approved?'Pollos B3 · Confirmar pago':'Pollos B3 · Esperando confirmación de pago';
  return '<div style="width:min(72vw,240px);margin:12px auto 18px;display:grid;place-items:center"><img src="images/'+file+'" alt="'+alt+'" width="720" height="720" style="display:block;width:100%;height:auto;object-fit:contain" onerror="this.onerror=null;this.src=\'images/pollosb3-header-logo.png\'"></div>';
 }
 function paymentWaiting(){
@@ -3889,10 +3889,9 @@ function paymentOutcome(){
   const prep=rawPrep!==null&&rawPrep!==undefined&&rawPrep!==''?Number(rawPrep):NaN;
   const validPrep=Number.isInteger(prep)&&prep>0&&prep<=240;
   const accepted=status==='ACCEPTED';
-  const pickupCash=/^(?:PAGO (?:AL RECIBIR|DE RESERVA - EFECTIVO)|PAGO RECOJO - EFECTIVO)$/.test(pickupEntry.paymentConfirmation?.form?.form?.title||'')||pickupEntry.body?.paymentMethod==='cash';
   return '<div class="page b3-payment-status-page">'+heading('Confirmación de recojo','app')+
    '<div class="b3-payment-status-main '+(accepted?'b3-payment-status-approved':'b3-payment-status-rejected')+'" role="status">'+
-   (accepted&&!pickupCash?b3PaymentArtwork(true):'<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic(accepted?'check':'info',43)+'</div>')+
+   (accepted?b3PaymentArtwork(true):'<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic(accepted?'check':'info',43)+'</div>')+
    '<div class="b3-payment-status-eyebrow">POLLOS B3 · PIDE Y RETIRA</div>'+
    '<h2>'+(accepted?'¡Pedido confirmado!':'Pedido no confirmado')+'</h2>'+
    '<p>'+(accepted?'La sede confirmó tu pedido para recojo.':'La sede no confirmó el pago. Comunícate con ella antes de intentarlo nuevamente.')+'</p>'+
@@ -3926,7 +3925,7 @@ function paymentOutcome(){
   if(match){const [,d,m,y,h,min,period]=match;const hour=Number(h)%12+(period==='p'?12:0);try{when=window.B3ReservationForms.schedule(y+'-'+m+'-'+d+'T'+String(hour).padStart(2,'0')+':'+min)}catch{}}
   return '<div class="page b3-payment-status-page">'+heading('Confirmación del pedido','app')+
    '<div class="b3-payment-status-main b3-payment-status-approved" role="status">'+
-   (!cashOrder?b3PaymentArtwork(true):'<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic('check',43)+'</div>')+
+   b3PaymentArtwork(true)+
    '<div class="b3-payment-status-eyebrow">POLLOS B3 · TU PEDIDO</div><h2>¡Pedido confirmado!</h2>'+
    '<p>Tu reserva ha sido registrada correctamente.</p><div class="b3-payment-status-note">'+
    (when?'<span class="b3-payment-prep-label">Fecha de entrega</span><strong>'+esc(when.date)+'</strong><span class="b3-payment-prep-label">Horario programado de entrega</span><strong>'+esc(when.interval)+'</strong>':'<span>Horario solicitado: '+esc(dateField||'Consulta con la sede')+'</span>')+
@@ -3936,7 +3935,7 @@ function paymentOutcome(){
  const minutes=approved?publishedPreparationTime(currentEntry?.body?.storeId):null;
  return '<div class="page b3-payment-status-page">'+heading(cashOrder?'Confirmación del pedido':approved?'Pago confirmado':'Validación del pago','app')+
  '<div class="b3-payment-status-main '+(approved?'b3-payment-status-approved':'b3-payment-status-rejected')+'" role="status">'+
- (approved&&!cashOrder?b3PaymentArtwork(true):'<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic(approved?'check':'info',43)+'</div>')+
+ (approved?b3PaymentArtwork(true):'<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic(approved?'check':'info',43)+'</div>')+
  '<div class="b3-payment-status-eyebrow">POLLOS B3 · TU PEDIDO</div>'+
  '<h2>'+(approved?(cashOrder?'¡Pedido confirmado!':'¡Pago confirmado!'):(cashOrder?'Pedido no confirmado':'El pago no fue aprobado'))+'</h2>'+
  '<p>'+(approved?(cashOrder?'La sede confirmó tu pedido. Pagarás en efectivo al recibirlo.':'Tu comprobante fue aprobado por la sede. <strong>Tu pedido ya está listo para ser atendido.</strong>'):
