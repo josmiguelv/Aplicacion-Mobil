@@ -2719,7 +2719,12 @@ function deliveredNotice(){
 function favoritePrompt(){
  const o=findLocalOrder(favoritePromptOrderId);
  if(!o||!orderDelivered(o)||o.favoritePromptDone)return '';
- return '<div class="b3-overlay"><div class="b3-bottom-sheet" role="dialog" aria-modal="true" aria-label="Guardar favorito"><div class="b3-sheet-grip"></div><h2>¿Actualizar tu favorito?</h2><p>¿Quieres guardar este pedido para volver a pedirlo fácilmente?</p><p class="b3-feedback-order">'+esc(basketNames(o.items))+'</p><button class="primary full" data-accept-favorite="1">Sí, guardar como favorito</button><button class="outline full" data-decline-favorite="1">Conservar el favorito anterior</button></div></div>';
+ return '<div class="b3-overlay" data-favorite-backdrop="1"><div class="b3-bottom-sheet" role="dialog" aria-modal="true" aria-label="Guardar favorito"><div class="b3-sheet-grip"></div><div class="b3-review-header"><h2>¿Actualizar tu favorito?</h2><button type="button" class="b3-review-close" data-favorite-close="1" aria-label="Cerrar sin cambiar favorito">×</button></div><p>¿Quieres guardar este pedido para volver a pedirlo fácilmente?</p><p class="b3-feedback-order">'+esc(basketNames(o.items))+'</p><button class="primary full" data-accept-favorite="1">Sí, guardar como favorito</button><button class="outline full" data-decline-favorite="1">Conservar el favorito anterior</button></div></div>';
+}
+function dismissFavoritePrompt(){
+ const o=findLocalOrder(favoritePromptOrderId);
+ if(o){o.favoritePromptDone=true;save()}
+ favoritePromptOrderId=null;render();
 }
 function reviewSheet(){
  const o=findLocalOrder(reviewSheetOrderId);
@@ -5123,6 +5128,7 @@ root.addEventListener('error',event=>{
  if(notice)notice.style.display='block';
 },true);
 root.addEventListener('click',async e=>{
+ if(e.target.closest('[data-favorite-close]')||e.target.matches('[data-favorite-backdrop]')){dismissFavoritePrompt();return}
  const chatButton=e.target.closest('[data-order-chat]');
  if(chatButton){openOrderConversation(chatButton.dataset.orderChat);return}
  const orderFilter=e.target.closest('[data-orders-filter]');if(orderFilter){const next=orderFilter.dataset.ordersFilter;if(['all','active','history'].includes(next)){b3OrdersFilter=next;render()}return}if(e.target.closest('[data-splash-retry]')){void initializeCatalogAtSplash();return}let b=e.target.closest('[data-delivery-notice-ok],[data-notification-open],[data-notification-catalog],[data-marketing-first-accept],[data-marketing-first-later],[data-marketing-toggle],[data-notifications-refresh],[data-order-open],[data-demo-next],[data-repeat-order],[data-fav-reorder],[data-fav-remove],[data-accept-favorite],[data-decline-favorite],[data-open-review],[data-review-backdrop],[data-review-close],[data-review-star],[data-review-tag],[data-review-send],[data-privacy-clear],[data-privacy-law],[data-book-open],[data-book-guidance],[data-profile-save],[data-address-create],[data-address-edit],[data-address-delete],[data-address-default],[data-address-choose],[data-address-save],[data-vacancy],[data-apply-vacancy],[data-home-store],[data-home-store-close],[data-home-store-mode],[data-home-local],[data-open-fulfillment],[data-modal-mode],[data-modal-save-delivery],[data-modal-pickstore],[data-modal-close],[data-modal-back],[data-gps],[data-pickup-origin-save],[data-clearsearch],[data-tab],[data-screen],[data-guest],[data-schedule-choice],[data-reservation-verify],[data-reservation-next],[data-pickup-scheduled-store],[data-reservation-retry],[data-reservation-address],[data-reservation-address-save],[data-reservation-pay],[data-reservation-cash-mode],[data-mode],[data-store],[data-pickstore],[data-pickup-refresh],[data-fulfillment],[data-start],[data-product],[data-quick],[data-add],[data-qty],[data-filter],[data-carousel],[data-promo],[data-local],[data-cartdelta],[data-remove],[data-prepay-payment],[data-prepay-add],[data-prepay-cancel],[data-prepay-retry],[data-checkout-return],[data-checkout-leave],[data-checkout-cancel],[data-availability-continue],[data-quote-retry],[data-change-fulfillment],[data-availability-pickup],[data-rejected-new-catalog],[data-availability-retry],[data-identity-next],[data-phone-next],[data-address-next],[data-review-confirm],[data-review-edit],[data-pay],[data-payment-start],[data-payment-done],[data-payment-save-image],[data-payment-confirm],[data-pay-next],[data-confirm],[data-google-login],[data-phone-continue],[data-logout],[data-openmaps],[data-clear]');if(!b)return;
@@ -5799,6 +5805,7 @@ window.b3OpenFromLink=()=>{
 };
 window.handleB3Back=()=>{
   if(b3ConfirmDismiss){b3ConfirmDismiss();return true}
+   if(favoritePromptOrderId){dismissFavoritePrompt();return true}
   if(chatOverlay){closeChatOverlay();return true}
   if(marketingPromptVisible){localStorage.setItem(MARKETING_PROMPT_KEY,'later');marketingPromptVisible=false;render();return true}
   if(locationSettingsModal){locationPromptDismissed=true;deliveryGpsRequested=false;locationSettingsModal.remove();locationSettingsModal=null;return true}
