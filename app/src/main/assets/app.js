@@ -240,11 +240,14 @@ function notificationDetailScreen(){
 let publishedRevision=0;
 let catalogRequestFinished=false;
 let publishedPaymentImages={};
-let publishedPaymentWaitMinutes=10;
+let publishedPaymentWaitMinutes=null;
+let publishedOrderAcceptance={enabled:true,minutes:null};
+let publishedPaymentTimeEnabled=true;
 let publishedReminderCount=2;
 let receiptPreviewUrl='';
 let receiptFileSelected=false;
-let paymentFormBusy=false,paymentFormError='',paymentDecisionBusy=false,paymentDecisionTimer=null;
+let receiptSelectedName='';
+let paymentFormBusy=false,paymentFormError='',paymentFormPhase='',paymentDecisionBusy=false,paymentDecisionTimer=null;
 let splashLoadError=false;
 let splashRequestPending=false;
 let publishedPromotions=[];
@@ -280,22 +283,77 @@ function pickupAvailabilityIssue(s,{scheduled=false}={}){
  return '';
 }
 const pickupAgentStatus=new Map();
+const pickupAgentCheckFailed=new Set();
+const pickupAgentCheckedAt=new Map();
+// The immediate-store picker already performs a strict catalog refresh and
+// an authenticated agent availability GET. Reuse only that recent verified
+// snapshot on selection; checkout submission validates the catalog again.
+const B3_PICKUP_SELECTION_FRESH_MS=30000;
+let pickupAgentCheckedRevision=null;
 let pickupAgentCheckGeneration=0;
-async function refreshPickupAgentStatus(){
+let pickupAgentCheckState='idle'; // idle | loading | ready | error
+let pickupAgentCheckError='';
+let pickupSelectingStoreId='';
+async function refreshPickupAgentStatus({reloadConfig=false}={}){
  const generation=++pickupAgentCheckGeneration;
- const api=window.B3OrderAvailability;
- const candidates=shops.filter(s=>s.active===true&&s.pickup_enabled===true&&s.hoursConfigured===true&&s.isOpen===true);
+ pickupAgentCheckState='loading';
+ pickupAgentCheckError='';
  pickupAgentStatus.clear();
- if(!api?.checkAgentAvailability){render();return}
- await Promise.all(candidates.map(async store=>{
-  let available=false;
-  try{const result=await api.checkAgentAvailability({appId:APP_ID,storeId:store.id});available=result?.available===true}catch(error){console.warn('[B3 pickup agent check]',String(store.id),error?.name||'error')}
-  if(generation===pickupAgentCheckGeneration)pickupAgentStatus.set(String(store.id),available);
- }));
- if(generation===pickupAgentCheckGeneration)render();
+ pickupAgentCheckFailed.clear();
+ pickupAgentCheckedAt.clear();
+ pickupAgentCheckedRevision=null;
+ if(st.stage==='locations'||fulfillmentModal==='pickup')render();
+ try{
+  // The published list and opening hours must come from the current Admin
+  // configuration. Only an independent successful availability response can
+  // mark an enabled/open store as available for immediate pickup.
+  if(reloadConfig)await fetchConfig({strict:true});
+  if(generation!==pickupAgentCheckGeneration)return;
+  if(!st.configReady)throw Error('No se pudo confirmar el catálogo de sedes.');
+  const api=window.B3OrderAvailability;
+  const candidates=shops.filter(s=>s.active===true&&s.pickup_enabled===true&&
+   s.hoursConfigured===true&&s.isOpen===true);
+  if(candidates.length&&!api?.checkAgentAvailability)
+   throw Error('No se pudo iniciar la consulta de atención de las sedes.');
+  const results=await Promise.all(candidates.map(async store=>{
+   try{
+    const result=await api.checkAgentAvailability({appId:APP_ID,storeId:store.id});
+    return {id:String(store.id),available:result?.available===true,failed:false};
+   }catch(error){
+    console.warn('[B3 pickup agent check]',String(store.id),error?.name||'error');
+    return {id:String(store.id),available:false,failed:true};
+   }
+  }));
+  if(generation!==pickupAgentCheckGeneration)return;
+  results.forEach(result=>{
+   if(result.failed)pickupAgentCheckFailed.add(result.id);
+   else{
+    pickupAgentStatus.set(result.id,result.available);
+    pickupAgentCheckedAt.set(result.id,Date.now());
+   }
+  });
+  pickupAgentCheckedRevision=publishedRevision;
+  pickupAgentCheckState='ready';
+ }catch(error){
+  if(generation!==pickupAgentCheckGeneration)return;
+  pickupAgentCheckState='error';
+  pickupAgentCheckError='No pudimos consultar las sedes. Comprueba tu conexión e inténtalo nuevamente.';
+  console.warn('[B3 pickup stores]',error?.name||'error');
+ }
+ if(generation===pickupAgentCheckGeneration&&
+    (st.stage==='locations'||fulfillmentModal==='pickup'))render();
 }
 function eligibleForPickup(s){return !!s&&s.active===true&&s.pickup_enabled===true&&
  s.hoursConfigured===true&&s.isOpen===true&&pickupAgentStatus.get(String(s.id))===true}
+function recentVerifiedPickupStore(id){
+ const key=String(id),checkedAt=pickupAgentCheckedAt.get(key);
+ const selected=shops.find(s=>String(s.id)===key);
+ return pickupAgentCheckState==='ready'&&st.configReady===true&&
+  pickupAgentCheckedRevision===publishedRevision&&
+  pickupAgentCheckFailed.has(key)===false&&eligibleForPickup(selected)&&
+  Number.isFinite(checkedAt)&&checkedAt>0&&
+  Date.now()>=checkedAt&&Date.now()-checkedAt<=B3_PICKUP_SELECTION_FRESH_MS;
+}
 function pickupPaymentConfigured(s){
  return Array.isArray(s?.paymentMethods?.pickup)&&
   s.paymentMethods.pickup.some(m=>['yape','plin','card','cash'].includes(m));
@@ -306,10 +364,19 @@ function pickupPaymentWarning(s){
   :'';
 }
 function storeStatusHtml(s){
+ if(s.active!==true||s.pickup_enabled!==true)
+  return '<span class="pickup-status closed">No disponible para recojo</span>';
  if(s.hoursConfigured!==true)return '<span class="pickup-status closed">Horario no confirmado</span>';
- const state=s.isOpen===true&&pickupAgentStatus.get(String(s.id))!==true?'No disponible':s.isOpen===true?'Abierto':'Cerrado';
- const until=s.isOpen===true&&/^([01]\d|2[0-3]):[0-5]\d$/.test(s.closesAt||'')?' · Hasta las '+esc(s.closesAt):'';
- return '<span class="pickup-status '+(state==='Abierto'?'open':'closed')+'">'+state+(state==='Abierto'?until:'')+'</span>';
+ if(s.isOpen!==true)return '<span class="pickup-status closed">Cerrado</span>';
+ const id=String(s.id);
+ if(pickupAgentCheckState==='loading'&&!pickupAgentStatus.has(id))
+  return '<span class="pickup-status checking">Consultando...</span>';
+ if(pickupAgentCheckFailed.has(id)||!pickupAgentStatus.has(id))
+  return '<span class="pickup-status checking">Sin confirmar</span>';
+ const available=pickupAgentStatus.get(id)===true;
+ const until=available&&/^([01]\d|2[0-3]):[0-5]\d$/.test(s.closesAt||'')?' · Hasta las '+esc(s.closesAt):'';
+ return '<span class="pickup-status '+(available?'open':'closed')+'">'+
+  (available?'Abierto':'No disponible')+until+'</span>';
 }
 function straightDistanceKm(s){
  if(!st.coords||!Number.isFinite(st.coords.lat)||!Number.isFinite(st.coords.lng)||
@@ -329,8 +396,8 @@ function paymentImageUrl(method){
 function pickupPaymentReady(){
  const e=window.B3OrderAvailability?.readInteraction?.();
  return st.mode==='pickup'&&e?.orderForm?.title==='VALIDACIÓN DE RECOJO'&&
-  e.body?.storeId===st.store&&e.status==='ACCEPTED'&&e.agentDecision==='ACCEPTED'&&
-  e.messageDelivered===true&&Date.parse(e.paymentExpiresAt||'')>Date.now();
+  e.body?.storeId===st.store&&window.B3OrderAvailability.hasOrderApproval(e)&&
+  e.messageDelivered===true&&window.B3OrderAvailability.paymentCheckoutAllowed(e);
 }
 function pickupPaymentForm(imageUrl=''){
  if(!pickupPaymentReady())throw Error('La tienda debe aceptar el recojo antes del pago.');
@@ -409,7 +476,9 @@ async function fetchConfig({strict=false}={}){
   const revisionChanged=st.configReady&&publishedRevision!==c.revision;
   publishedRevision=c.revision;
   publishedPaymentImages=c.paymentImages&&typeof c.paymentImages==='object'?c.paymentImages:{};
-  publishedPaymentWaitMinutes=Number.isInteger(c.paymentWaitMinutes)&&c.paymentWaitMinutes>0?c.paymentWaitMinutes:10;
+  publishedOrderAcceptance={enabled:c.orderAcceptance?.enabled!==false,minutes:Number.isInteger(c.orderAcceptance?.minutes)&&c.orderAcceptance.minutes>0?c.orderAcceptance.minutes:null};
+  publishedPaymentTimeEnabled=c.paymentTimeEnabled!==false;
+  publishedPaymentWaitMinutes=Number.isSafeInteger(c.paymentWaitMinutes)&&c.paymentWaitMinutes>0?c.paymentWaitMinutes:null;
   publishedReminderCount=Number.isInteger(c.reminderCount)&&c.reminderCount>=0?c.reminderCount:2;
   shops.splice(0,shops.length,...c.stores.map(x=>({...x,addr:x.address,radiusKm:x.radiusKm==null&&x.radius_km==null?null:Number(x.radiusKm??x.radius_km),deliveryFeePen:x.deliveryFeePen,consultOrderAvailability:typeof (x.consultOrderAvailability??x.consult_order_availability)==='boolean'?(x.consultOrderAvailability??x.consult_order_availability):null,reservation_enabled:x.reservationSettings?.enabled===true,reservationPreparationMinutes:x.reservationSettings?.preparationMinutes??null})));
   // Productos: mostrar exclusivamente el catálogo publicado por la API.
@@ -534,8 +603,7 @@ function deliveryQuoteValid(){
     !Number.isFinite(st.quote.quotedAt)||
     (st.quote.quoteOrigin!=='ANDROID_CATALOG_ACCEPTED'&&Date.now()-st.quote.quotedAt>=900000))return false;
  if(st.quote.quoteOrigin==='ANDROID_CATALOG_ACCEPTED'){
-  const deadline=Date.parse(window.B3OrderAvailability?.readInteraction?.()?.paymentExpiresAt||'');
-  if(!Number.isFinite(deadline)||Date.now()>=deadline)return false;
+  if(!window.B3OrderAvailability?.paymentCheckoutAllowed(window.B3OrderAvailability.readInteraction()))return false;
  }
  if(st.quote.quoteOrigin==='ANDROID_CATALOG_ACCEPTED'){
   const entry=window.B3OrderAvailability?.readInteraction?.();
@@ -776,8 +844,8 @@ function orderItemsSignature(items){
 // Immutable creation snapshot, not the live cart or editable profile.
 // Only use this after a verified interaction acceptance.
 function acceptedInteractionSnapshot(entry){
- if(!entry?.interactionId||entry.status!=='ACCEPTED'||entry.agentDecision!=='ACCEPTED'||
-    !entry.agentMessageId||!entry.body?.storeId||!Array.isArray(entry.body?.items)||
+ if(!entry?.interactionId||!window.B3OrderAvailability.hasOrderApproval(entry)||
+    (entry.orderApprovalSource!=='PUBLISHED_POLICY'&&!entry.agentMessageId)||!entry.body?.storeId||!Array.isArray(entry.body?.items)||
     !entry.body.items.length||typeof entry.fingerprint!=='string')
   throw Error('No existe una aceptación identificada para esta solicitud.');
  let original;
@@ -924,15 +992,30 @@ window.addEventListener('b3-order-status-event',event=>{
  console.info('[B3 order timing] ws_hint',payload.type);
  b3FlowTrace(payload.type==='INTERACTION_UPDATED'?'WS_EVENT_UPDATED':'WS_EVENT_SYNC');
  b3ConversationMark(payload.interactionId,'wsEvent');
- // WSS is a notification, not message content. Fetch verified history
- // for exactly the currently opened order's interaction.
- if(chatOverlay&&chatEntry()?.interactionId===payload.interactionId){
-  const id=payload.interactionId;
+ // WSS signals a change; only authenticated status can prove a new reply.
+ // Watch the currently opened chat, or the current accepted order when
+ // the chat overlay is closed, so the floating button can show unread.
+ const openedChat=chatOverlay?chatEntry():null;
+ const activeChat=window.B3OrderAvailability?.readInteraction?.();
+ const showingChat=openedChat?.interactionId===payload.interactionId;
+ const eligibleBackground=!chatOverlay&&activeChat?.interactionId===payload.interactionId&&
+  activeChat.status==='ACCEPTED'&&activeChat.agentDecision==='ACCEPTED'&&
+  !['CLOSED','RESOLVED'].includes(activeChat.operationalConversationStatus)&&
+  !b3ChatClosedByServer.has(payload.interactionId)&&
+  !b3TerminalChatIds.has(payload.interactionId);
+ if(showingChat||eligibleBackground){
+  const id=payload.interactionId,realtime=payload.type==='INTERACTION_UPDATED';
   if(!b3ChatEventTimers.has(id)){
    b3ChatEventTimers.set(id,setTimeout(()=>{
     b3ChatEventTimers.delete(id);
-    if(chatOverlay&&chatEntry()?.interactionId===id)void fetchOrderChatMessages(id);
-   },300));
+    const opened=chatOverlay?chatEntry():null;
+    const current=window.B3OrderAvailability?.readInteraction?.();
+    if(opened?.interactionId===id||
+      !chatOverlay&&current?.interactionId===id&&current.status==='ACCEPTED'&&
+      current.agentDecision==='ACCEPTED'&&!b3TerminalChatIds.has(id))
+     void fetchOrderChatMessages(id,{wsWake:true,realtime,
+       background:!chatOverlay&&!realtime,chatNotification:!chatOverlay});
+   },220));
   }
  }
  const entry=window.B3OrderAvailability?.readInteraction?.();
@@ -1037,6 +1120,7 @@ function syncOrderSocket(entry){
  const eligible=selected?.interactionId&&selected?.idempotencyKey&&
   selected?.body?.appId&&selected?.body?.storeId&&
   !b3TerminalChatIds.has(selected.interactionId)&&
+  !window.B3OrderAvailability?.isCommunicationCloseConfirmed?.(selected.interactionId)&&
   ['PENDING','ACCEPTED'].includes(selected.status)&&
   (openedEligible||ongoingAcceptedConversation||
    selected.agentDecision!=='ACCEPTED'&&selected.agentDecision!=='REJECTED');
@@ -1068,8 +1152,8 @@ const b3InitialApprovalReads=new Map();
 function agentStatusPollDelay(delay=6000,entry=null){
  // Accepted products need only local quote completion, not another status GET.
  if(entry?.agentDecision==='ACCEPTED'&&entry.messageDelivered===true)return 100;
- // First check promptly after the ticket is delivered. Subsequent reads are
- // spaced to avoid exhausting the shared 10-per-minute Admin request counter.
+ // First check promptly after ticket delivery; subsequent authenticated
+ // decision reads use the server's higher GET limit, not the POST-only ceiling.
  if(entry?.interactionId&&entry.messageDelivered===true&&
     entry.agentDecision!=='ACCEPTED'&&entry.status==='PENDING'&&
     firstStatusCheckInteractionId!==entry.interactionId){
@@ -1085,10 +1169,11 @@ function agentStatusPollDelay(delay=6000,entry=null){
   b3InitialApprovalReads.set(entry.interactionId,2);
   return 3500;
  }
- // Do not generate a continuous series of GETs when WSS is healthy.
- // On a failed/disconnected WSS, recover via HTTP within ~7 seconds.
- return b3WsConnectionState==='OPEN'?22000:
-  Math.max(6500,Math.min(8500,Number.isFinite(delay)?delay:8500));
+ // WSS notifications may be unavailable even while the socket reports OPEN.
+ // Recovery GET must not wait 22 seconds for an agent's chat acceptance.
+ // 5.5s fallback is sparse relative to the server's 60/min GET ceiling.
+ return b3WsConnectionState==='OPEN'?5500:
+  Math.max(5000,Math.min(6500,Number.isFinite(delay)?delay:6500));
 }
 function b3OrderTiming(stage,started){
  // Solo etapa y duracion: nunca identificadores, telefonos ni direcciones.
@@ -1156,8 +1241,8 @@ function scheduleAgentDecisionPoll(delay=2000){
  if(agentDecisionPolling||acceptedQuotePaused)return;
  const entry=window.B3OrderAvailability?.readInteraction?.();
  syncOrderSocket(entry);
- if(entry?.status==='ACCEPTED'&&entry.agentDecision==='ACCEPTED'&&
-    st.stage!=='availability'&&(st.stage!=='chat'||!!entry.paymentExpiresAt))return;
+ if(window.B3OrderAvailability.hasOrderApproval(entry)&&
+    st.stage!=='availability'&&(st.stage!=='chat'||!!entry.paymentCheckoutReady))return;
  if(!['PENDING','ACCEPTED','SUBMITTING'].includes(entry?.status))return;
  if(entry.status!=='SUBMITTING'&&!entry.interactionId)return;
  agentDecisionTimer=setTimeout(()=>{agentDecisionTimer=null;void pollAgentDecision()},
@@ -1172,7 +1257,7 @@ async function completeAcceptedQuote(entry){
  deliveryValidationStep='RECUPERANDO_PEDIDO_ACEPTADO';
  // A verified agent ACCEPTED decision proves the interaction reached the agent.
  // FORM delivery acknowledgement may arrive later and must not block checkout.
- if(entry.agentDecision!=='ACCEPTED')throw Error('Esperando la aceptación verificada del asesor.');
+ if(!api.hasOrderApproval(entry))throw Error('Esperando la aceptación del pedido.');
  // An already approved order keeps its original catalog revision and price.
  // New catalog publications must not invalidate a frozen interaction quote.
  const selected=shops.find(s=>s.id===entry.body.storeId);
@@ -1218,7 +1303,7 @@ async function completeAcceptedQuote(entry){
  // Surface the real validation failure rather than mislabeling it as an API outage.
  let wait;
  try{
-  wait=api.startLocalPaymentWindow(entry,publishedPaymentWaitMinutes);
+  wait=api.startLocalPaymentWindow(entry,publishedPaymentWaitMinutes,publishedPaymentTimeEnabled);
  }catch(error){
   deliveryValidationStep='PLAZO_PAGO_NO_DISPONIBLE';
   throw error;
@@ -1259,12 +1344,13 @@ function revealVerifiedResponse(entry,kind,decision){
  }
 }
 async function pollAgentDecision(wsWake=false,verifiedStatus=null){
- const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
+ const api=window.B3OrderAvailability;
+ let entry=api?.readInteraction?.();
  if(agentDecisionPolling||checkoutCancelInFlight||
     !['PENDING','ACCEPTED','SUBMITTING'].includes(entry?.status)||
     (entry.status!=='SUBMITTING'&&!entry.interactionId))return;
- if(entry.status==='ACCEPTED'&&entry.agentDecision==='ACCEPTED'&&
-    st.stage!=='availability'&&(st.stage!=='chat'||!!entry.paymentExpiresAt))return;
+ if(api.hasOrderApproval(entry)&&
+    st.stage!=='availability'&&(st.stage!=='chat'||!!entry.paymentCheckoutReady))return;
  agentDecisionPolling=true;
  let retryMs=2000;
  try{
@@ -1296,7 +1382,10 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
    }
    ensureFormDelivery(entry);
   }
-  if(entry.status==='ACCEPTED'&&entry.agentDecision==='ACCEPTED'){
+  if(entry.messageDelivered===true&&entry.orderAcceptanceRequired===false){
+   entry=api.applyOrderAcceptancePolicy(entry)||entry;
+  }
+  if(api.hasOrderApproval(entry)){
    if(entry.orderForm?.title==='VALIDACIÓN DE RECOJO'){
     if(entry.messageDelivered===true)completeAcceptedPickup(entry);
     else ensureFormDelivery(entry);
@@ -1334,6 +1423,7 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
   if(checkoutCancelInFlight||api.readInteraction?.()?.interactionId!==entry.interactionId)return;
   const store=shops.find(x=>x.id===entry.body.storeId);
   if(result.clientStatus==='EXPIRED'||result.clientStatus==='CANCELLED'){
+   closeCancelledTerminal(entry,result.clientStatus);
    resetDeliveryOrderContact();
    const cancelled=result.clientStatus==='CANCELLED';
    deliveryAvailability={status:cancelled?'CANCELLED':'UNAVAILABLE',storeName:store?.name||'',candidateNames:[],
@@ -1365,9 +1455,7 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
   if(result.decision==='REJECTED'){
    b3FlowTrace('FIRST_REJECT_VERIFIED');
    b3FlowTrace('FIRST_FORM_ACK_TO_REJECT',b3ConversationElapsed(entry.interactionId,'formAck'));
-   // The public Admin close contract has no AGENT_REJECTED reason.
-   // Never claim a client cancellation to close a rejection remotely.
-   finishTerminalOrderCommunication(entry.interactionId);
+   closeCancelledTerminal(entry,'FIRST_REJECTED');
    if(entry.orderForm?.title==='VALIDACIÓN DE RECOJO'){
     pickupRequestError='La tienda seleccionada no tiene disponible el producto solicitado. Puedes elegir otra tienda para realizar tu pedido.';
     revealVerifiedResponse(api.readInteraction?.()||entry,'order','REJECTED');render();return;
@@ -1476,11 +1564,11 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
   // jumped straight to 10.5s after only one read.
   if(['PENDING','SUBMITTING'].includes(current?.status)||
      current?.status==='ACCEPTED'&&(current.agentDecision!=='ACCEPTED'||
-      st.stage==='availability'||st.stage==='chat'&&!current.paymentExpiresAt))
+      st.stage==='availability'||st.stage==='chat'&&!current.paymentCheckoutReady))
    scheduleAgentDecisionPoll(retryMs);
  }
 }
-async function requestBackendOrderAvailability({address,district,run,silent}){
+async function requestBackendOrderAvailability({address,district,run,silent,expiredStores=[],acceptancePolicy=null}){
  requireImmediateOrderFlow();
  const api=window.B3OrderAvailability;
  if(!api?.checkAgentAvailability||!api?.quoteDelivery||!api?.createInteraction||
@@ -1527,7 +1615,7 @@ async function requestBackendOrderAvailability({address,district,run,silent}){
  // Calculate and cache each eligible store's delivery fee BEFORE checking an
  // agent or creating a TU VERSO interaction. Acceptance only reads this value.
  prepareDeliveryQuotes(candidates,address,district,loc);
- const tried=new Set(api.rejectedStores(requestSeriesKey(address,district)));
+ const tried=new Set([...api.rejectedStores(requestSeriesKey(address,district)),...expiredStores]);
  const consultable=candidates.filter(({store})=>storeAvailabilitySetting(store)===true&&!tried.has(store.id));
  if(!consultable.length){
   deliveryAvailability={status:'UNAVAILABLE',storeName:'',candidateNames:[],
@@ -1567,7 +1655,7 @@ async function requestBackendOrderAvailability({address,district,run,silent}){
  if(!active())return false;
  const entry=api.prepareInteraction({appId:APP_ID,storeId:selected.id,catalogRevision:publishedRevision,
   items:publishedOrderItems(),address,district,customer:deliveryRequestCustomer(address,district),
-  orderForm:deliveryOrderTicketForm(address,district)});
+  orderForm:deliveryOrderTicketForm(address,district),orderAcceptanceRequired:acceptancePolicy?.enabled??publishedOrderAcceptance.enabled,orderAcceptanceMinutes:acceptancePolicy?.minutes??publishedOrderAcceptance.minutes,orderTriedStores:expiredStores});
  deliveryAvailability={status:'CREATE_UNCERTAIN',storeName:selected.name,candidateNames:[],
   message:'Enviando la solicitud. Continuaremos automáticamente cuando el local responda.'};
  render();
@@ -1901,15 +1989,37 @@ window.b3NativeLocation=(lat,lng,error)=>{
 async function confirmStore(mode,id,{showDetails=false}={}){
  if(mode!=='pickup')return toast('Para delivery, confirma la dirección y solicita una tarifa de reparto.');
  if(checkoutRefreshPending)return false;
- checkoutRefreshPending=true;checkoutReviewNote='';render();
+ const key=String(id),reuseVerified=recentVerifiedPickupStore(key);
+ checkoutRefreshPending=true;pickupSelectingStoreId=key;
+ checkoutReviewNote='';
+ // The selection after a recent verified list is immediate. Only a stale
+ // or independently selected store should display a new network wait.
+ if(!reuseVerified)render();
  try{
-  // Do not accept a pickup store from a stale home card or cached location list.
-  await fetchConfig({strict:true});
-  const selected=shops.find(x=>String(x.id)===String(id));
-  const agentApi=window.B3OrderAvailability;
-  let agentAvailable=false;
-  try{if(agentApi?.checkAgentAvailability){const result=await agentApi.checkAgentAvailability({appId:APP_ID,storeId:selected?.id});agentAvailable=result?.available===true}}catch(error){console.warn('[B3 pickup selection availability]',error?.name||'error')}
-  pickupAgentStatus.set(String(id),agentAvailable);
+  let selected=shops.find(x=>String(x.id)===key);
+  if(!reuseVerified){
+   // Freshness expired, or the user selected a home/store detail card without
+   // first opening the verified picker. Fail closed on unavailable responses.
+   await fetchConfig({strict:true});
+   selected=shops.find(x=>String(x.id)===key);
+   const agentApi=window.B3OrderAvailability;
+   let agentAvailable=false,verified=false;
+   try{
+    if(selected&&agentApi?.checkAgentAvailability){
+     const result=await agentApi.checkAgentAvailability({appId:APP_ID,storeId:selected.id});
+     agentAvailable=result?.available===true;verified=true;
+    }
+   }catch(error){console.warn('[B3 pickup selection availability]',error?.name||'error')}
+   pickupAgentStatus.set(key,agentAvailable);
+   if(verified){
+    pickupAgentCheckedAt.set(key,Date.now());
+    pickupAgentCheckFailed.delete(key);
+   }else{
+    pickupAgentCheckedAt.delete(key);
+    pickupAgentCheckFailed.add(key);
+   }
+   pickupAgentCheckedRevision=publishedRevision;
+  }
   if(!eligibleForPickup(selected)){
    checkoutReviewNote='Este local está cerrado o dejó de aceptar recojos. Selecciona otro local disponible.';
    if(String(st.store)===String(id)){st.store='';st.pay='';save()}
@@ -1942,7 +2052,7 @@ async function confirmStore(mode,id,{showDetails=false}={}){
   else screen('locations');
   return false;
  }finally{
-  checkoutRefreshPending=false;
+  checkoutRefreshPending=false;pickupSelectingStoreId='';
   render();
  }
 }
@@ -1965,13 +2075,13 @@ window.b3GoogleAuthResult=reply=>{
   if(!st.profile.email)st.profile.email=st.authGoogleEmail;
   save();
   if(pending)enterApp();
-  else if((st.stage==='app'&&st.tab==='cuenta')||st.stage==='login')render();
+  else if(st.stage==='app'||st.stage==='login')render();
   return;
  }
  if(reply?.status==='SIGNED_OUT'){
   if(st.authProvider==='google'){
    st.registered=false;st.authProvider='';st.authUid='';
-   st.authDisplayName='';st.authGoogleEmail='';save();
+   st.authDisplayName='';st.authGoogleEmail='';delete st.greetingLastOrder;delete st.greetingProfileOwner;save();
    if(st.stage==='login'||st.stage==='app')render();
   }
   return;
@@ -2140,7 +2250,7 @@ function screen(n){
  }
  // Store-selection screen is not an error screen: do not carry old checkout warnings.
  if(n==='locations'&&!checkoutRefreshPending)checkoutReviewNote='';
- selectedHomeStore=null;if(n!=='vacancyDetail')selectedVacancyId=null;if(n==='choice'){st.stage='app';st.tab='inicio';fulfillmentModal='choose';render();return}if(n==='login' && st.stage==='app')loginFromAccount=true;fulfillmentModal=null;st.stage=n;window.scrollTo({top:0});render();if(n==='notifications')void fetchNotifications();if(n==='reservationPicker'&&st.mode==='delivery')autoCheckReservationQuote()}
+ selectedHomeStore=null;if(n!=='vacancyDetail')selectedVacancyId=null;if(n==='choice'){st.stage='app';st.tab='inicio';fulfillmentModal='choose';render();return}if(n==='login' && st.stage==='app')loginFromAccount=true;fulfillmentModal=null;st.stage=n;if(n==='locations'){pickupAgentCheckState='loading';pickupAgentCheckError='';pickupAgentStatus.clear();pickupAgentCheckFailed.clear()}window.scrollTo({top:0});render();if(n==='locations')void refreshPickupAgentStatus({reloadConfig:true});if(n==='notifications')void fetchNotifications();if(n==='reservationPicker'&&st.mode==='delivery')autoCheckReservationQuote()}
 // Returning Home after a confirmed rejection is a NEW order, not a resume.
 // Preserve profile/address/favorites but discard rejected checkout and old cart.
 function beginNewCheckoutAfterRejection(){
@@ -2156,6 +2266,16 @@ function beginNewCheckoutAfterRejection(){
  fulfillmentOutcomeNote='';
  clearDeliveryAvailability();save();
  return true;
+}
+function beginNewCheckoutAfterPaymentRejection(){
+ const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
+ if(entry?.paymentConfirmation?.status!=='REJECTED')return false;
+ closeCancelledTerminal(entry,'PAYMENT_REJECTED_DISMISSED');
+ if(!api.dismissRejectedInteraction?.(entry.interactionId))return false;
+ stopAgentDecisionPoll();if(paymentDecisionTimer!==null)clearTimeout(paymentDecisionTimer);paymentDecisionTimer=null;
+ ++deliveryValidationGeneration;deliveryRequestPending=false;checkoutPending=false;checkoutRefreshPending=false;
+ st.quote=null;st.store='';st.pay='';st.cash='';paymentFormError='';clearDeliveryAvailability();save();
+ console.info('[B3] CART_UNLOCKED');return true;
 }
 function beginNewOrderAfterPayment(){
  const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
@@ -2183,7 +2303,7 @@ function beginNewOrderAfterPayment(){
 }
 function nav(tab){
  if(tab==='chat'){openChatOverlay();return}
- if(tab==='inicio'||tab==='carta')beginNewOrderAfterPayment();
+ if(tab==='inicio'||tab==='carta'){beginNewOrderAfterPayment();beginNewCheckoutAfterPaymentRejection();}
  if(tab==='inicio')beginNewCheckoutAfterRejection();
  checkoutPending=false;selectedHomeStore=null;selectedVacancyId=null;fulfillmentModal=null;
  st.tab=tab;st.stage='app';window.scrollTo({top:0});render();
@@ -2237,12 +2357,31 @@ function headerAddress(){
  if(pickupConfigured()&&store)return {label:'Retiro en:',line1:store.name,line2:[store.address,straightDistanceKm(store)].filter(Boolean).join(' · ')};
  return {label:'¿Para dónde hoy?',line1:'Configura tu entrega o recojo',line2:''};
 }
+function greetingIdentity(){
+ if(st.authProvider==='google')return st.registered&&st.authUid?'google:'+st.authUid:'';
+ if(st.authProvider==='local-phone')return st.registered&&st.profile.phone?'phone:'+st.profile.phone:'';
+ return st.authProvider==='guest'?'guest':'';
+}
+function rememberGreetingOrder(entry){
+ const owner=greetingIdentity(),name=entry?.body?.customer?.firstName;
+ if(owner&&typeof name==='string'&&name.trim()){
+  st.greetingLastOrder={owner,name:name.trim().slice(0,60)};
+  save();
+ }
+}
+function greetingFirstName(){
+ const owner=greetingIdentity();if(!owner)return '';
+ const candidates=[st.authProvider==='google'?st.authDisplayName:'',st.greetingProfileOwner===owner?st.profile.first:'',st.greetingLastOrder?.owner===owner?st.greetingLastOrder.name:''];
+ for(const value of candidates){const name=String(value||'').trim().split(/\s+/)[0];if(name&&/^[\p{L}\p{M}][\p{L}\p{M}'’\-]*$/u.test(name))return name.slice(0,32);}
+ return '';
+}
 function fulfillmentHeader(){
  const value=headerAddress();
  const modeLabel=st.mode==='delivery'?'Delivery':st.mode==='pickup'?'Recojo en tienda':'Elegir modalidad';
  return `<header class="b3-compact-header">
    <img class="b3-header-logo" src="images/pollosb3-header-logo.png" alt="Pollos B3">
-   <div class="b3-header-location-group">
+   <div class="b3-header-location-group" style="min-width:0">
+    <div style="font-size:19px;font-weight:800;line-height:1.2;margin:0 0 5px;overflow-wrap:anywhere">¡Hola${greetingFirstName()?', '+esc(greetingFirstName()):''}! <span aria-hidden="true">👋</span></div>
     <div class="b3-header-topline">
      <span class="b3-destination-label">${esc(value.label)}</span>
      <button class="b3-fulfillment-pill" type="button" data-open-fulfillment="1" aria-label="Modalidad actual: ${esc(modeLabel)}. Cambiar modalidad de entrega">
@@ -2402,8 +2541,23 @@ function agentOrderStage(message){
 }
 let trackingPollTimer=null,trackingPollBusy=false;
 let trackingRoundRobin=0;
+// Previous completed orders retain their states; only optional automatic
+// status reads pause while the customer prepares another order. This saves
+// the shared 10/min POST allowance for CREATE, FORM 1 and FORM 2.
+const B3_CHECKOUT_PRIORITY_SCREENS=new Set([
+ 'cart','identity','phone','deliveryAddress','confirmDetails','availability',
+ 'prepaymentReview','payment','paymentInstructions','paymentProofPreview',
+ 'paymentWaiting','pickupRequestPending','reservationPicker',
+ 'pickupScheduledLocations','scheduleChoice'
+]);
+function checkoutPrioritizesOrderSubmission(){
+ return B3_CHECKOUT_PRIORITY_SCREENS.has(st.stage);
+}
 function visibleLiveOrder(){
- // Track confirmed orders while any screen is visible, not just My Orders.
+ // Do not spend the shared API request counter on previous order tracking
+ // while a new checkout is being prepared; tracking resumes on My Orders.
+ if(checkoutPrioritizesOrderSubmission())return null;
+ // Track confirmed orders while other screens are visible, not just My Orders.
  const eligible=(st.orders||[]).filter(o=>o?.interactionId&&o.demo!==true&&
   o.paymentStatus==='ACCEPTED'&&o.status!=='DELIVERED'&&
   window.B3OrderAvailability?.readOrderInteraction?.(o.interactionId));
@@ -2436,7 +2590,7 @@ function vibrateConfirmedOrderStage(stage){
  if(typeof navigator==='undefined'||typeof navigator.vibrate!=='function')return;
  try{navigator.vibrate(stage==='DELIVERED'?[200,100,200]:250)}catch{}
 }
-async function refreshLiveTracking(){
+async function refreshLiveTracking({manual=false}={}){
  if(trackingPollBusy)return;
  const order=visibleLiveOrder(),api=window.B3OrderAvailability;
  const entry=order?.interactionId?api?.readOrderInteraction?.(order.interactionId):null;
@@ -2446,10 +2600,25 @@ async function refreshLiveTracking(){
  trackingPollBusy=true;
  let nextDelay=10000;
  try{
-  const result=await api.readTrackingMessages(entry);
+  // My Orders, order detail and explicit refreshes remain interactive;
+  // only automatic tracking uses the low-priority GET budget.
+  const background=!manual&&st.stage!=='orderDetail'&&
+   !(st.stage==='app'&&st.tab==='pedidos');
+  const result=await api.readTrackingMessages(entry,{background});
   if(!result.available)return;
   observeChatConversationState(order.interactionId,result.conversationState);
-  const messages=result.messages;
+  applyVerifiedTrackingMessages(order,result.messages);
+ }catch(error){
+  nextDelay=error?.httpStatus===429?65000:15000;
+ }finally{
+  trackingPollBusy=false;
+  trackingRoundRobin++;
+  if(visibleLiveOrder())scheduleLiveTracking(nextDelay);
+ }
+}
+
+function applyVerifiedTrackingMessages(order,messages){
+ if(!order||order.paymentStatus!=='ACCEPTED'||order.status==='DELIVERED'||!Array.isArray(messages))return;
   // Prefer the verified payment-approval message as chronology barrier.
   const approvalId=order.paymentAgentMessageId;
   const approvalIndex=messages.findIndex(m=>m.id===approvalId);
@@ -2486,13 +2655,6 @@ async function refreshLiveTracking(){
     void closeDeliveredOrderCommunication(order);
    }
   }
- }catch(error){
-  nextDelay=error?.httpStatus===429?65000:15000;
- }finally{
-  trackingPollBusy=false;
-  trackingRoundRobin++;
-  if(visibleLiveOrder())scheduleLiveTracking(nextDelay);
- }
 }
 
 let deliveredCloseRecoveryLast=0;
@@ -2597,7 +2759,12 @@ function deliveredNotice(){
 function favoritePrompt(){
  const o=findLocalOrder(favoritePromptOrderId);
  if(!o||!orderDelivered(o)||o.favoritePromptDone)return '';
- return '<div class="b3-overlay"><div class="b3-bottom-sheet" role="dialog" aria-modal="true" aria-label="Guardar favorito"><div class="b3-sheet-grip"></div><h2>¿Actualizar tu favorito?</h2><p>¿Quieres guardar este pedido para volver a pedirlo fácilmente?</p><p class="b3-feedback-order">'+esc(basketNames(o.items))+'</p><button class="primary full" data-accept-favorite="1">Sí, guardar como favorito</button><button class="outline full" data-decline-favorite="1">Conservar el favorito anterior</button></div></div>';
+ return '<div class="b3-overlay" data-favorite-backdrop="1"><div class="b3-bottom-sheet" role="dialog" aria-modal="true" aria-label="Guardar favorito"><div class="b3-sheet-grip"></div><div class="b3-review-header"><h2>¿Actualizar tu favorito?</h2><button type="button" class="b3-review-close" data-favorite-close="1" aria-label="Cerrar sin cambiar favorito">×</button></div><p>¿Quieres guardar este pedido para volver a pedirlo fácilmente?</p><p class="b3-feedback-order">'+esc(basketNames(o.items))+'</p><button class="primary full" data-accept-favorite="1">Sí, guardar como favorito</button><button class="outline full" data-decline-favorite="1">Conservar el favorito anterior</button></div></div>';
+}
+function dismissFavoritePrompt(){
+ const o=findLocalOrder(favoritePromptOrderId);
+ if(o){o.favoritePromptDone=true;save()}
+ favoritePromptOrderId=null;render();
 }
 function reviewSheet(){
  const o=findLocalOrder(reviewSheetOrderId);
@@ -2855,12 +3022,30 @@ function orders(){
  '<div class="empty-state"><h2>Aún no tienes pedidos</h2><p>Cuando confirmes un pedido podrás consultar aquí su información.</p><button class="primary" data-tab="carta">Ver la carta</button></div>')+'</div>';
 }
 function account(){let rows=[['Mi perfil','user','profile'],['Direcciones guardadas','pin','address'],['Métodos de pago','card','methods'],['Notificaciones','bell','notifications'],['Nuestra Historia','book','history'],['Trabaja con nosotros','store','jobs'],['Privacidad y protección de datos','shield','privacy'],['Sobre la App','info','about']];return `<div class="page acc"><h1>Mi Cuenta</h1><button class="profile-line" data-screen="login">${ic('user',31)}<div><b>${st.registered?esc(st.authProvider==='google'?(st.authDisplayName||st.authGoogleEmail):st.profile.first||'Teléfono registrado'):'Inicia sesión'}</b><small>${st.registered?(st.authProvider==='google'?'Sesión verificada con Google · datos locales':'Teléfono guardado sin verificación de identidad'):'Para acceder a tu historial y datos guardados'}</small></div>${ic('chev')}</button><div class="rows">${rows.map(([label,icon,screen])=>`<button data-screen="${screen}">${ic(icon,20)}<span>${label}</span>${screen==='notifications'&&notificationUnreadCount()?`<b class="b3-account-notification-count">${notificationUnreadCount()}</b>`:''}${ic('chev',17)}</button>`).join('')}</div><h2 class="group-label">Ayuda</h2><div class="rows"><button data-screen="faq">${ic('help',20)}<span>Preguntas frecuentes</span>${ic('chev',17)}</button><button data-screen="claims">${ic('book',20)}<span>Libro de reclamaciones</span>${ic('chev',17)}</button></div>${st.registered?'<button class="logout" data-logout="1">Cerrar sesión</button>':''}</div>`}
-function splash(){return `<div class="splash b3-splash" aria-label="Pollos B3, la pollería más viral de Santa Anita">
-  <div class="b3-splash-halo" aria-hidden="true"></div>
-  <img class="b3-splash-logo" src="images/pollosb3-header-logo.png" alt="Pollos B3">
-  <h1 class="b3-splash-slogan"><span>LA POLLERÍA MÁS VIRAL DE</span><strong>SANTA ANITA</strong></h1>
-  <div class="b3-splash-loading"><span>${splashLoadError?"NO PUDIMOS CARGAR LA CARTA":"PREPARANDO TU CARTA..."}</span>${splashLoadError?'<p role="alert" style="color:white;text-align:center;padding:12px">Revisa tu conexión. La carta no está disponible.</p><button type="button" data-splash-retry="1" style="background:white;color:#a90016;border:0;border-radius:24px;padding:12px 24px;font-weight:700">Reintentar</button>':'<div class="b3-splash-track" role="progressbar" aria-label="Preparando la carta"><i></i></div>'}</div>
-</div>`}
+let b3SplashProgress=1,b3SplashStarted=0,b3SplashFrame=0;
+function updateB3SplashProgress(value){
+ b3SplashProgress=value;
+ const label=document.querySelector('[data-b3-splash-percent]');
+ const bar=document.querySelector('[data-b3-splash-fill]');
+ const progress=document.querySelector('[data-b3-splash-progress]');
+ if(label)label.textContent=String(value).padStart(2,'0')+' %';
+ if(bar)bar.style.width=value+'%';
+ if(progress)progress.setAttribute('aria-valuenow',String(value));
+}
+function tickB3Splash(){
+ if(st.stage!=='splash'||splashLoadError)return;
+ updateB3SplashProgress(Math.min(95,1+Math.floor(94*(performance.now()-b3SplashStarted)/2750)));
+ if(b3SplashProgress<95)b3SplashFrame=requestAnimationFrame(tickB3Splash);
+}
+function splash(){return `<div class="splash b3-splash" style="background:#100b08;display:grid;place-items:center;position:relative;overflow:hidden;padding:0" aria-label="Pollos B3">
+ <div style="position:relative;width:min(100vw,56.28dvh);aspect-ratio:941/1672;max-width:100%;background:#100b08;overflow:hidden">
+  <img src="images/pollosb3-header-logo.png" alt="Pollos B3" style="position:absolute;left:10%;top:23%;width:80%;height:40%;object-fit:contain">
+  <img src="images/b3_splash_background.webp" alt="" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain">
+  <div style="position:absolute;top:83%;left:12%;right:12%;text-align:center;color:#ffdb7a;font-family:system-ui,sans-serif">
+   ${splashLoadError?'<div role="alert" style="background:#100b08;padding:8px;border-radius:12px;color:white;font-size:13px">No pudimos cargar la carta. Revisa tu conexión.<br><button type="button" data-splash-retry="1" style="margin-top:8px;padding:8px 20px;border:0;border-radius:18px;background:#ffba23;color:#100b08;font-weight:700">Reintentar</button></div>':`<div style="font-size:clamp(12px,2.5vw,18px);font-weight:750;letter-spacing:.08em">CARGANDO <span data-b3-splash-percent>${String(b3SplashProgress).padStart(2,'0')} %</span></div><div data-b3-splash-progress role="progressbar" aria-label="Preparando la carta" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${b3SplashProgress}" style="height:4px;margin:8px auto;width:67%;border-radius:8px;background:#3e2910;overflow:hidden"><div data-b3-splash-fill style="height:100%;width:${b3SplashProgress}%;background:#ffba23;border-radius:8px"></div></div><div style="font-size:10px;letter-spacing:.06em;color:#e8cea6">PREPARANDO TU EXPERIENCIA</div>`}
+  </div>
+ </div>
+</div>`;}
 function login(){return `<div class="login"><div class="login-photo">${products.length?img(products[0]):'<img src="images/pollosb3-header-logo.png" alt="Pollos B3" loading="eager">'}</div><div class="login-body"><h1>Bienvenido a <em>Pollos B3</em></h1><p>Tu pollo favorito está a unos toques de distancia.</p><button class="primary" data-screen="signin-phone">${ic('phone')} Continuar con teléfono</button><button class="outline b3-google-btn" data-google-login="1" ${googleSignInPending?'disabled':''}><span class="b3-google-mark" aria-hidden="true">G</span> ${googleSignInPending?'Conectando con Google...':'Continuar con Google'}</button><span class="or">o</span><button class="guest" data-guest="1">Continuar como invitado</button><small class="hint">El teléfono se guarda como dato de contacto sin verificación por SMS. Google permite iniciar sesión con tu cuenta.</small></div></div>`}
 function heading(title,back){return `<div class="screen-heading"><button aria-label="Regresar" data-screen="${back||'app'}">${ic('back')}</button>${title?`<h1>${esc(title)}</h1>`:''}</div>`}
 // Reservation is a request, NOT an automatically accepted commercial order.
@@ -3174,12 +3359,34 @@ function pickupScheduledLocations(){
 }
 function choice(){return `<div class="page">${heading('Cómo recibir tu pedido','app')}<p class="sub">Puedes modificar esta selección antes de pagar.</p><div class="choice-list">${[['delivery','bike','Pollo Delivery','Te lo llevamos'],['pickup','store','Pide y Retira','Elige dónde recoger']].map(([m,icon,title,desc])=>`<button data-mode="${m}">${ic(icon,34)}<div><b>${title}</b><span>${desc}</span></div>${ic('chev')}</button>`).join('')}</div></div>`}
 function locations(){
- const list=availableStores('pickup');
+ // Include only real stores published by the Administrator, including those
+ // disabled for pickup, so each can be shown in its truthful availability group.
+ const list=shops.filter(s=>s&&typeof s.id==='string');
  const ordered=st.coords?[...list].sort((a,b)=>{
   const da=straightDistanceKm(a),db=straightDistanceKm(b);
   if(!da&&!db)return 0;if(!da)return 1;if(!db)return -1;
   return Number.parseFloat(da)-Number.parseFloat(db);
  }):list;
+ const loading=pickupAgentCheckState==='idle'||pickupAgentCheckState==='loading';
+ const ready=pickupAgentCheckState==='ready';
+ const available=ready?ordered.filter(eligibleForPickup):[];
+ const unavailable=ready?ordered.filter(s=>!eligibleForPickup(s)):[];
+ const card=s=>{
+  const canSelect=eligibleForPickup(s);
+  const selecting=checkoutRefreshPending&&pickupSelectingStoreId===String(s.id);
+  const notConfirmed=pickupAgentCheckFailed.has(String(s.id));
+  return `<div class="pickup-location ${canSelect?'':'unavailable'}">
+    <div class="pickup-location-title"><b>${esc(s.name)}</b>${storeStatusHtml(s)}</div>
+    ${s.address?`<p class="pickup-address">${ic('pin',17)} ${esc(s.address)}</p>`:''}
+    ${straightDistanceKm(s)?`<p class="pickup-distance">${ic('map',16)} ${esc(straightDistanceKm(s))}</p>`:''}
+    ${notConfirmed?'<p class="pickup-unavailable-note">No se pudo confirmar la atención de esta sede. Puedes reintentar la consulta.</p>':''}
+    ${pickupPaymentWarning(s)}
+    <div class="pickup-actions">
+     ${(s.address||s.addr)?`<button type="button" class="outline" data-openmaps="${esc('https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(s.address||s.addr))}">${ic('map',17)} Cómo llegar</button>`:''}
+     ${canSelect?`<button type="button" class="primary" data-pickstore="${esc(s.id)}" ${checkoutRefreshPending?'disabled':''}>${selecting?'<span class="b3-pickup-spinner" aria-hidden="true"></span> Consultando...':'Elegir local'}</button>`:''}
+    </div>
+   </div>`;
+ };
  return `<div class="page pickup-page">${heading('Pide y Retira','choice')}
  <p class="sub">Selecciona el local donde recogerás tu pedido.</p>
  ${checkoutReviewNote?`<div class="notice" role="alert">${esc(checkoutReviewNote)}</div>`:''}
@@ -3188,18 +3395,21 @@ function locations(){
   <p>Programa tu recojo según los horarios y la disponibilidad de reservas de la sede.</p>
   <button type="button" class="primary full" data-schedule-choice="reservation">Programar mi recojo</button>
  </section>
- <div class="locations pickup-list">
-  ${ordered.length?ordered.map(s=>`<div class="pickup-location ${eligibleForPickup(s)?'':'unavailable'}">
-     <div class="pickup-location-title"><b>${esc(s.name)}</b>${storeStatusHtml(s)}</div>
-     ${s.address?`<p class="pickup-address">${ic('pin',17)} ${esc(s.address)}</p>`:''}
-     ${straightDistanceKm(s)?`<p class="pickup-distance">${ic('map',16)} ${esc(straightDistanceKm(s))}</p>`:''}
-     ${pickupPaymentWarning(s)}
-     <div class="pickup-actions">
-      ${(s.address||s.addr)?`<button type="button" class="outline" data-openmaps="${esc('https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(s.address||s.addr))}">${ic('map',17)} Cómo llegar</button>`:''}
-      ${eligibleForPickup(s)?`<button class="primary" data-pickstore="${esc(s.id)}" ${checkoutRefreshPending?'disabled':''}>${checkoutRefreshPending?'Verificando...':'Elegir local'}</button>` :''}
-     </div>
-   </div>`).join(''):'<div class="notice">No hay locales publicados por la administración. Consulta más adelante.</div>'}
- </div></div>`;
+ ${checkoutRefreshPending?`<div class="b3-pickup-availability-banner" role="status" aria-live="polite"><span class="b3-pickup-spinner" aria-hidden="true"></span><span>Verificando si la sede puede atender tu pedido…</span></div>`:''}
+ ${loading?`<div class="b3-pickup-availability-banner" role="status" aria-live="polite"><span class="b3-pickup-spinner" aria-hidden="true"></span><span>Se están consultando las sedes disponibles… Espere, por favor.</span></div>`:
+ pickupAgentCheckState==='error'?`<div class="notice" role="alert">${esc(pickupAgentCheckError||'No pudimos consultar la disponibilidad de las sedes.')}</div><button type="button" class="outline full" data-pickup-refresh="1">Reintentar consulta</button>`:
+ `<section class="b3-pickup-store-section" aria-label="Sedes disponibles">
+  <h2>Estas son nuestras sedes disponibles</h2>
+  <div class="locations pickup-list">${available.length?available.map(card).join(''):'<p class="b3-pickup-empty">Por ahora no hay sedes con disponibilidad confirmada para recojo inmediato.</p>'}</div>
+ </section>
+ ${unavailable.length?`<section class="b3-pickup-store-section b3-pickup-unavailable-group" aria-label="Sedes no disponibles">
+  <h2>Sedes no disponibles</h2>
+  <div class="locations pickup-list">${unavailable.map(card).join('')}</div>
+ </section>`:''}
+ ${pickupAgentCheckFailed.size?'<p class="b3-pickup-unavailable-note">Algunas sedes no pudieron verificarse y no se consideran disponibles hasta recibir respuesta de la API.</p>':''}
+ ${!list.length?'<p class="b3-pickup-empty">No hay sedes publicadas por la administración.</p>':''}
+ <button type="button" class="outline full b3-pickup-refresh" data-pickup-refresh="1" ${checkoutRefreshPending?'disabled':''}>Actualizar disponibilidad</button>`}
+ </div>`;
 }
 function localDetail(){
  const s=shops.find(x=>x.id===st.store);
@@ -3244,7 +3454,7 @@ function availability(){
  const pickupEntry=window.B3OrderAvailability?.readInteraction?.();
  if(st.mode==='pickup'&&pickupEntry?.orderForm?.title==='VALIDACIÓN DE RECOJO'){
   const status=pickupEntry.status;
-  const accepted=status==='ACCEPTED'&&pickupEntry.agentDecision==='ACCEPTED'&&pickupEntry.messageDelivered===true;
+  const accepted=window.B3OrderAvailability.hasOrderApproval(pickupEntry)&&pickupEntry.messageDelivered===true;
   const rejected=status==='REJECTED'||status==='CANCELLED'||status==='EXPIRED';
   const store=shops.find(x=>x.id===pickupEntry.body?.storeId);
   if(!accepted&&!rejected)return pickupAgentWaitView(pickupEntry);
@@ -3323,12 +3533,10 @@ function availability(){
    ${heading('Estado de tu solicitud','app')}
    <section class="b3-single-wait-main" aria-live="polite">
     <span class="b3-single-wait-label">POLLOS B3 · DELIVERY</span>
-    <div class="b3-checkout-orbit" aria-hidden="true">
-     <div class="b3-checkout-orbit-core">${ic('store',31)}</div>
-     <i class="b3-orbit-particle first"></i><i class="b3-orbit-particle second"></i>
-    </div>
+    <div style="width:min(72vw,240px);margin:12px auto 18px;display:grid;place-items:center"><img src="images/b3_wait_first_form.webp" alt="Pollos B3 · Esperando confirmación" width="567" height="600" style="display:block;width:100%;height:auto;object-fit:contain" onerror="this.onerror=null;this.src='images/pollosb3-header-logo.png'"></div>
     <h2>${esc(title)}</h2>
     <p class="b3-single-wait-detail">${esc(detail)}</p>
+    ${firstFormClockHtml(request)}
     <div class="b3-single-wait-progress" aria-label="Progreso de la solicitud">
      <span class="${confirmed?'complete':'current'}">${ic(confirmed?'check':'clock',16)} Solicitud</span>
      <span class="${confirmed&&relayDone&&!responded?'current':confirmed&&relayDone?'complete':''}">${ic(confirmed&&relayDone?'check':'clock',16)} Detalle</span>
@@ -3376,7 +3584,7 @@ function availability(){
     ${names.length>1?'<small>Si esta sede rechaza la solicitud, no se enviará automáticamente a otra.</small>':''}
    </div>`:''}
   ${failed?`<div class="notice" role="alert">${esc(deliveryAvailability.message)}</div>`:''}
-  ${waiting?`<div class="b3-checkout-motion" role="status" aria-label="Solicitud activa en validación"><div class="b3-checkout-orbit"><div class="b3-checkout-orbit-core">${ic('store',31)}</div><i class="b3-orbit-particle first"></i><i class="b3-orbit-particle second"></i></div><strong>Conectados con la sede</strong><span>La solicitud sigue activa. Puedes continuar usando la aplicación mientras la sede responde.</span><div class="b3-checkout-motion-steps"><b>Enviada</b><b>En validación</b><b>Respuesta</b></div></div>`:''}
+  ${waiting?`<div class="b3-checkout-motion" role="status" aria-label="Solicitud activa en validación"><div style="width:min(72vw,240px);margin:12px auto 18px;display:grid;place-items:center"><img src="images/b3_wait_first_form.webp" alt="Pollos B3 · Esperando confirmación" width="567" height="600" style="display:block;width:100%;height:auto;object-fit:contain" onerror="this.onerror=null;this.src='images/pollosb3-header-logo.png'"></div><strong>Conectados con la sede</strong><span>La solicitud sigue activa. Puedes continuar usando la aplicación mientras la sede responde.</span><div class="b3-checkout-motion-steps"><b>Enviada</b><b>En validación</b><b>Respuesta</b></div></div>`:''}
   ${ready?`<div class="b3-availability-selected">${ic('store',22)}<span><strong>${esc(st.quote.storeName||'Sede disponible')}</strong><small>${st.quote.serverValidated?'Sede y tarifa verificadas por el servidor': 'Delivery referencial · '+Number(st.quote.straightDistanceKm).toFixed(2)+' km en línea recta'}</small></span></div>
    <button class="primary full" data-availability-continue="1">Continuar con mi pedido ${ic('chev',18)}</button>`:''}
   ${!deliveryRequestPending&&['UNAVAILABLE','REJECTED'].includes(status)?
@@ -3447,17 +3655,14 @@ function confirmDetails(){
  </div>`;
 }
 function personalCheckoutCountdown(){
- const entry=window.B3OrderAvailability?.readInteraction?.();
- const ms=Date.parse(entry?.paymentExpiresAt||'')-Date.now();
- if(!Number.isFinite(ms))return 'Pendiente de confirmar';
- if(ms<=0)return 'Plazo vencido';
- const seconds=Math.ceil(ms/1000);
+ const c=window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation;
+ if(c?.status!=='SENT'||!Number.isFinite(c.deadline))return '';
+ const seconds=Math.max(0,Math.ceil((c.deadline-Date.now())/1000));
  return String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
 }
 function personalCheckoutTimeHtml(){
- const entry=window.B3OrderAvailability?.readInteraction?.();
- if(!entry?.paymentExpiresAt)return '';
- return `<div class="b3-checkout-clock" role="status">Tiempo disponible para el pago: <strong data-checkout-remaining>${personalCheckoutCountdown()}</strong></div>`;
+ const label=personalCheckoutCountdown();
+ return label?'<div class="b3-checkout-clock" role="status">Tiempo restante de confirmación: <strong data-checkout-remaining>'+label+'</strong></div>':'';
 }
 function prepaymentReview(){
  const entry=window.B3OrderAvailability?.readInteraction?.();
@@ -3506,15 +3711,27 @@ function paymentProofPreview(){
  if(!isPaymentFormReady())return '<div class="page"><div class="notice">Solicitud no disponible.</div></div>';
  if(st.pay==='cash'){return '<div class="page">'+heading('Pago al recibir','payment')+personalCheckoutTimeHtml()+'<div class="summary-card"><p>Productos <b>'+cash(subtotal())+'</b></p>'+(st.mode==='pickup'?'<p>Recojo en tienda · Sin delivery</p>':'<p>Delivery <b>'+cash(st.quote.deliveryFeePen)+'</b></p>')+'<p class="grand">Total <strong>'+cash(orderTotal())+'</strong></p></div><label>¿Con cuánto vas a pagar?<input id="b3-cash-amount" type="number" min="'+orderTotal()+'" step="0.01" value="'+esc(st.cash||'')+'"></label><button class="outline full" data-cash-exact="1">Tengo el monto exacto</button><p>Vuelto: <b id="b3-cash-change">'+cash(Math.max(0,Number(st.cash||0)-orderTotal()))+'</b></p>'+(paymentFormError?'<div class="notice">'+esc(paymentFormError)+'</div>':'')+'<button class="primary full" data-payment-confirm="1" '+(paymentFormBusy?'disabled':'')+'>Confirmar pedido</button></div>';}
  const form=st.mode==='pickup'?{form:{title:'PAGO RECOJO - '+({yape:'YAPE',plin:'PLIN',card:'TARJETA'}[st.pay]||''),fields:[{variable:'Pedido',value:st.cart.map(x=>product(x.id)?.name+' ×'+x.qty).join(', ')},{variable:'Tienda de recojo',value:shops.find(x=>x.id===st.store)?.name||''},{variable:'Total',value:cash(orderTotal())}]}}:paymentConfirmationForm(),confirmation=window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation;
- return '<div class="page">'+heading('Confirmar pago','paymentInstructions')+personalCheckoutTimeHtml()+
- '<p class="sub">Adjunta el comprobante. Se enviará como imagen dentro del mismo FORM de pago.</p>'+ 
- '<label>Comprobante JPG/PNG (máximo 4 MB)<input type="file" id="b3-payment-proof" accept="image/jpeg,image/png"></label>'+ 
- (receiptPreviewUrl?'<img src="'+esc(receiptPreviewUrl)+'" alt="Comprobante seleccionado" style="display:block;max-height:300px;max-width:100%;margin:12px auto;object-fit:contain">':'')+
+ const receipt=window.B3OrderAvailability?.readInteraction?.()?.receiptUpload;
+ const uploaded=receipt?.status==='UPLOADED'&&typeof receipt?.imageUrl==='string';
+ const receiptLabel=uploaded?'Comprobante recibido por el servidor. Pendiente de revisión por la sede.':
+   receiptFileSelected&&receiptPreviewUrl?'Imagen seleccionada: '+(receiptSelectedName||'comprobante')+'. Aún no enviada.':
+   'No has seleccionado ningún comprobante.';
+ // A blob: preview from Android's file chooser can become unavailable after
+ // WebView rebuilds. Once uploaded, prefer the signed server receipt URL;
+ // failure to render a thumbnail must not invalidate the HTTP 201 receipt.
+ const previewSrc=uploaded?receipt.imageUrl:receiptPreviewUrl;
+ const busyLabel=paymentFormPhase==='upload'?'Subiendo comprobante…':
+   paymentFormPhase==='prepare'?'Preparando formulario…':'Enviando formulario…';
+ return '<div class="page">'+heading('Confirmar pago','paymentInstructions')+b3PaymentArtwork(true)+personalCheckoutTimeHtml()+
+ '<p class="sub">Adjunta el comprobante JPG/PNG (máximo 4 MB). La sede lo validará después de recibirlo.</p>'+
+ (!uploaded?'<div class="b3-receipt-picker"><label for="b3-payment-proof" class="b3-receipt-select">Seleccionar imagen del comprobante</label><input type="file" id="b3-payment-proof" class="b3-receipt-input" accept="image/jpeg,image/png" '+(paymentFormBusy?'disabled':'')+'></div>':'')+
+ '<div class="b3-receipt-selection" role="status" aria-live="polite">'+esc(receiptLabel)+'</div>'+
+ (previewSrc?'<div class="b3-receipt-preview"><img data-b3-receipt-preview="1" src="'+esc(previewSrc)+'" alt="Vista previa del comprobante, pendiente de validación del pago por la sede" referrerpolicy="no-referrer" style="display:block;max-height:300px;max-width:100%;margin:12px auto;object-fit:contain"><p data-b3-receipt-fallback="1" class="b3-receipt-preview-fallback" style="display:none">'+(uploaded?'No se pudo mostrar la imagen aquí, pero el servidor confirmó que recibió el comprobante.':'No se pudo mostrar la imagen. Puedes elegir otra desde la galería.')+'</p></div>':'')+
  '<div class="summary-card"><h2>'+esc(form.form.title)+'</h2>'+
  form.form.fields.map(f=>'<p>'+esc(f.variable)+': <b>'+esc(f.value)+'</b></p>').join('')+'</div>'+
  (paymentFormError?'<div class="notice" role="alert">'+esc(paymentFormError)+'</div>':'')+
  '<button class="primary full" data-payment-confirm="1" '+(paymentFormBusy||(confirmation&&confirmation.status!=='PREPARED')||(!receiptFileSelected&&!(window.B3OrderAvailability?.readInteraction?.()?.receiptUpload?.status==='UPLOADED'&&window.B3OrderAvailability?.readInteraction?.()?.receiptUpload?.imageUrl))?'disabled':'')+'>'+
- (paymentFormBusy?'Enviando...':confirmation?.status==='PREPARED'?'Reintentar envío del comprobante':confirmation?'Solicitud de pago iniciada':'Confirmar pago')+'</button>'+
+ (paymentFormBusy?busyLabel:confirmation?.status==='PREPARED'?'Reintentar confirmación':confirmation?'Solicitud de pago iniciada':'Confirmar pago')+'</button>'+
  '<p class="smallprint">Enviar el formulario no significa que el pago haya sido aceptado.</p></div>';
 }
 function isPaymentFormReady(){
@@ -3523,16 +3740,32 @@ function isPaymentFormReady(){
   deliveryQuoteValid()&&paymentOptions().some(x=>x[0]===st.pay)&&
   ['yape','plin','card','cash'].includes(st.pay);
 }
+function brandedWaitIcon(kind='store'){
+ return '<span style="position:relative;display:grid;place-items:center;width:100%;height:100%;border-radius:50%;background:radial-gradient(circle,#fff 45%,#fff1d3 100%);box-shadow:0 0 18px #ffba2340"><img src="images/pollosb3-header-logo.png" alt="" style="width:76%;height:76%;object-fit:contain"><span style="position:absolute;right:-5px;bottom:-3px;display:grid;place-items:center;width:27px;height:27px;border-radius:50%;background:#c8461b;color:white;box-shadow:0 3px 9px #c8461b44">'+ic(kind,15)+'</span></span>';
+}
+function b3PaymentArtwork(approved=false){
+ const file=approved?'b3_payment_confirmed.webp':'b3_wait_payment.webp';
+ const alt=approved?'Pollos B3 · Confirmar pago':'Pollos B3 · Esperando confirmación de pago';
+ return '<div style="width:min(72vw,240px);margin:12px auto 18px;display:grid;place-items:center"><img src="images/'+file+'" alt="'+alt+'" width="720" height="720" style="display:block;width:100%;height:auto;object-fit:contain" onerror="this.onerror=null;this.src=\'images/pollosb3-header-logo.png\'"></div>';
+}
 function paymentWaiting(){
  const c=window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation;
- const cashOrder=/^PAGO (AL RECIBIR|DE RESERVA - EFECTIVO)$/.test(c?.form?.form?.title||'');
+ if(c?.status==='EXPIRED')return '<div class="page b3-payment-status-page">'+heading('Confirmación de pago','app')+'<div class="notice" role="status"><h2>No pudimos confirmar tu pago a tiempo</h2><p>Conservamos tu solicitud y el comprobante enviado. Si realizaste una transferencia, comunícate con la sede antes de pagar nuevamente.</p></div><button class="primary full" data-tab="inicio">Volver al inicio</button></div>';
+ const cashOrder=/^(?:PAGO (?:AL RECIBIR|DE RESERVA - EFECTIVO)|PAGO RECOJO - EFECTIVO)$/.test(c?.form?.form?.title||'');
+ // Distinguish local queued/sending FORM from a real server delivery ACK.
+ // Only SENT means the advisor may already have received the FORM.
+ const formSending=c?.status==='PREPARED'||c?.status==='SENDING';
+ const formSent=c?.status==='SENT';
  return '<div class="page b3-payment-status-page">'+heading(cashOrder?'Confirmación del pedido':'Confirmación de pago','app')+
   '<div class="b3-payment-status-main" role="status" aria-live="polite">'+
-  '<div class="b3-payment-status-anim" aria-hidden="true"><div class="b3-payment-status-ring"></div><div class="b3-payment-status-center">'+ic(cashOrder?'store':'card',34)+'</div><span class="b3-payment-status-orbit"></span></div>'+
+  (cashOrder?'<div style="width:min(72vw,240px);margin:12px auto 18px"><img src="images/b3_wait_first_form.webp" alt="Esperando confirmación del pedido" style="display:block;width:100%;height:auto;object-fit:contain"></div>':b3PaymentArtwork())+
   '<div class="b3-payment-status-eyebrow">POLLOS B3 · VALIDACIÓN</div>'+
-  '<h2>'+(cashOrder?'Estamos confirmando tu pedido':'Estamos verificando tu pago')+'</h2>'+
-  '<p>'+(cashOrder?(c?.status==='SENT'?'La sede está revisando tu solicitud. Te avisaremos en cuanto confirme.':'Estamos verificando el envío de tu solicitud a la sede. No se enviará de nuevo automáticamente.'):(c?.status==='SENT'?'La sede está revisando el comprobante. Te avisaremos en cuanto confirme.':'Estamos verificando la entrega del comprobante a la sede. No se enviará de nuevo automáticamente.'))+'</p>'+
-  '<div class="b3-payment-status-note"><span class="b3-payment-status-dot"></span>Esperando confirmación del asesor</div>'+
+  '<h2>'+(formSending?'Estamos enviando tu formulario a la sede':cashOrder?'Estamos confirmando tu pedido':'Estamos verificando tu pago')+'</h2>'+
+  '<p>'+(formSending?'Estamos transmitiendo tu solicitud. Todavía no tenemos confirmación de entrega del formulario.':
+    cashOrder?(formSent?'La sede está revisando tu solicitud. Te avisaremos en cuanto confirme.':'Estamos verificando el envío de tu solicitud a la sede. No se enviará de nuevo automáticamente.'):
+    (formSent?'La sede está revisando el comprobante. Te avisaremos en cuanto confirme.':'Estamos verificando la entrega del comprobante a la sede. No se enviará de nuevo automáticamente.'))+'</p>'+
+  '<div class="b3-payment-status-note"><span class="b3-payment-status-dot"></span>'+
+  (formSending?'Enviando formulario':formSent?'Esperando confirmación del asesor':'Verificando entrega del formulario')+'</div>'+personalCheckoutTimeHtml()+
   '</div>'+
   (paymentFormError?'<div class="notice" role="alert">'+esc(paymentFormError)+'</div>':'')+
   '<p class="smallprint" style="text-align:center">'+(cashOrder?'Pagarás en efectivo al recibir tu pedido. Tu solicitud está pendiente de aprobación.':'El comprobante enviado no representa una aprobación. Conservamos tu solicitud mientras esperamos la respuesta real.')+'</p>'+
@@ -3579,7 +3812,7 @@ function recordVerifiedPickupOrder(entry){
   code:orderPublicCode(entry),ts:Date.now(),status:'ACCEPTED',paymentStatus:'ACCEPTED',
   mode:'pickup',storeId:entry.body.storeId,total,paymentApprovedAt:Date.now(),
   items:entry.body.items.map(x=>({id:'api:'+x.productId,qty:x.quantity}))});
- save();vibrateConfirmedOrderStage('ACCEPTED');clearApprovedOrderBasket(entry);return true;
+ rememberGreetingOrder(entry);save();vibrateConfirmedOrderStage('ACCEPTED');clearApprovedOrderBasket(entry);return true;
 }
 function recordVerifiedPaymentOrder(entry){
  const approval=entry?.paymentConfirmation;
@@ -3594,7 +3827,7 @@ function recordVerifiedPaymentOrder(entry){
   return true;
  }
  const allFields=approval.form?.form?.fields;
- const cashOrder=/^PAGO (AL RECIBIR|DE RESERVA - EFECTIVO)$/.test(approval.form?.form?.title||'');
+ const cashOrder=/^(?:PAGO (?:AL RECIBIR|DE RESERVA - EFECTIVO)|PAGO RECOJO - EFECTIVO)$/.test(approval.form?.form?.title||'');
  const fields=Array.isArray(allFields)?allFields.filter(f=>!['Fecha','Paga con','Vuelto'].includes(f.variable)):null;
  // Payment FORM v2 includes the public order code as its first of six fields.
  // Validate the complete certified payload before indexing the local history.
@@ -3620,6 +3853,7 @@ function recordVerifiedPaymentOrder(entry){
   district:entry.body.customer?.district||'',
   demo:false,deliveredAt:null,favoritePromptDone:false,reviewDismissed:false
  });
+ rememberGreetingOrder(entry);
  save(); // Persist the confirmed order before changing the checkout basket.
  vibrateConfirmedOrderStage('ACCEPTED');
  clearApprovedOrderBasket(entry);
@@ -3657,7 +3891,7 @@ function paymentOutcome(){
   const accepted=status==='ACCEPTED';
   return '<div class="page b3-payment-status-page">'+heading('Confirmación de recojo','app')+
    '<div class="b3-payment-status-main '+(accepted?'b3-payment-status-approved':'b3-payment-status-rejected')+'" role="status">'+
-   '<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic(accepted?'check':'info',43)+'</div>'+
+   (accepted?b3PaymentArtwork(true):'<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic(accepted?'check':'info',43)+'</div>')+
    '<div class="b3-payment-status-eyebrow">POLLOS B3 · PIDE Y RETIRA</div>'+
    '<h2>'+(accepted?'¡Pedido confirmado!':'Pedido no confirmado')+'</h2>'+
    '<p>'+(accepted?'La sede confirmó tu pedido para recojo.':'La sede no confirmó el pago. Comunícate con ella antes de intentarlo nuevamente.')+'</p>'+
@@ -3681,7 +3915,7 @@ function paymentOutcome(){
  const c=currentEntry?.paymentConfirmation;
  if(!['ACCEPTED','REJECTED'].includes(c?.status))return paymentWaiting();
  const approved=c.status==='ACCEPTED';
- const cashOrder=/^PAGO (AL RECIBIR|DE RESERVA - EFECTIVO)$/.test(c.form?.form?.title||'');
+ const cashOrder=/^(?:PAGO (?:AL RECIBIR|DE RESERVA - EFECTIVO)|PAGO RECOJO - EFECTIVO)$/.test(c.form?.form?.title||'');
  if(approved)recordVerifiedPaymentOrder(currentEntry);
  const scheduled=(c.form?.form?.title||'').startsWith('PAGO DE RESERVA');
  if(approved&&scheduled){
@@ -3691,7 +3925,7 @@ function paymentOutcome(){
   if(match){const [,d,m,y,h,min,period]=match;const hour=Number(h)%12+(period==='p'?12:0);try{when=window.B3ReservationForms.schedule(y+'-'+m+'-'+d+'T'+String(hour).padStart(2,'0')+':'+min)}catch{}}
   return '<div class="page b3-payment-status-page">'+heading('Confirmación del pedido','app')+
    '<div class="b3-payment-status-main b3-payment-status-approved" role="status">'+
-   '<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic('check',43)+'</div>'+
+   b3PaymentArtwork(true)+
    '<div class="b3-payment-status-eyebrow">POLLOS B3 · TU PEDIDO</div><h2>¡Pedido confirmado!</h2>'+
    '<p>Tu reserva ha sido registrada correctamente.</p><div class="b3-payment-status-note">'+
    (when?'<span class="b3-payment-prep-label">Fecha de entrega</span><strong>'+esc(when.date)+'</strong><span class="b3-payment-prep-label">Horario programado de entrega</span><strong>'+esc(when.interval)+'</strong>':'<span>Horario solicitado: '+esc(dateField||'Consulta con la sede')+'</span>')+
@@ -3701,7 +3935,7 @@ function paymentOutcome(){
  const minutes=approved?publishedPreparationTime(currentEntry?.body?.storeId):null;
  return '<div class="page b3-payment-status-page">'+heading(cashOrder?'Confirmación del pedido':approved?'Pago confirmado':'Validación del pago','app')+
  '<div class="b3-payment-status-main '+(approved?'b3-payment-status-approved':'b3-payment-status-rejected')+'" role="status">'+
- '<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic(approved?'check':'info',43)+'</div>'+
+ (approved?b3PaymentArtwork(true):'<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic(approved?'check':'info',43)+'</div>')+
  '<div class="b3-payment-status-eyebrow">POLLOS B3 · TU PEDIDO</div>'+
  '<h2>'+(approved?(cashOrder?'¡Pedido confirmado!':'¡Pago confirmado!'):(cashOrder?'Pedido no confirmado':'El pago no fue aprobado'))+'</h2>'+
  '<p>'+(approved?(cashOrder?'La sede confirmó tu pedido. Pagarás en efectivo al recibirlo.':'Tu comprobante fue aprobado por la sede. <strong>Tu pedido ya está listo para ser atendido.</strong>'):
@@ -3716,29 +3950,55 @@ function paymentOutcome(){
 }
 async function submitPaymentForm(){
 
- if(paymentFormBusy)return;
+ if(paymentFormBusy){b3FlowTrace('FORM2_DOUBLE_CLICK_IGNORED');return;}
+ const flowAt=performance.now();
+ b3FlowTrace('FORM2_CONFIRM_CLICK');
  const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
- if(!entry||!isPaymentFormReady())return toast('La solicitud no permite confirmar el pago.');
- paymentFormBusy=true;paymentFormError='';render();
+ if(!entry||!isPaymentFormReady()){
+  b3FlowTrace('FORM2_NOT_READY');
+  return toast('La solicitud no permite confirmar el pago.');
+ }
+ paymentFormBusy=true;paymentFormError='';paymentFormPhase=st.pay==='cash'?'prepare':'upload';render();
+ b3FlowTrace('FORM2_CLICK_TO_BUSY_RENDER',performance.now()-flowAt);
  try{
-  if(st.pay==='cash'){await api.preparePaymentConfirmation(entry,st.mode==='pickup'?pickupPaymentForm():paymentConfirmationForm());}else{
-  if(!receiptFileSelected&&!(entry.receiptUpload?.status==='UPLOADED'&&entry.receiptUpload?.imageUrl))
-   throw Error('Selecciona un comprobante antes de confirmar el pago.');
-  const uploaded=await api.uploadPaymentReceipt(entry);
-  if(typeof uploaded.imageUrl!=='string'||!/^https:\/\/[^\s<>"']+\/api\/v1\/mobile\/payment-receipts\/images\/[0-9a-f-]{36}$/i.test(uploaded.imageUrl))
-   throw Error('El Administrador no devolvió una URL HTTPS válida del comprobante.');
-  await api.preparePaymentConfirmation(api.readInteraction(),st.mode==='pickup'?pickupPaymentForm(uploaded.imageUrl):paymentConfirmationForm(uploaded.imageUrl));}
+  if(st.pay==='cash'){
+   b3FlowTrace('FORM2_CASH_NO_RECEIPT');
+   const prepareAt=performance.now();
+   b3FlowTrace('FORM2_PREPARE_START');
+   await api.preparePaymentConfirmation(entry,st.mode==='pickup'?pickupPaymentForm():paymentConfirmationForm());
+   b3FlowTrace('FORM2_PREPARE_DONE',performance.now()-prepareAt);
+  }else{
+   if(!receiptFileSelected&&!(entry.receiptUpload?.status==='UPLOADED'&&entry.receiptUpload?.imageUrl))
+    throw Error('Selecciona un comprobante antes de confirmar el pago.');
+   const receiptAt=performance.now();
+   b3FlowTrace('FORM2_RECEIPT_UPLOAD_START');
+   const uploaded=await api.uploadPaymentReceipt(entry);
+   b3FlowTrace('FORM2_RECEIPT_UPLOAD_DONE',performance.now()-receiptAt);
+   paymentFormPhase='prepare';render();
+   if(typeof uploaded.imageUrl!=='string'||!/^https:\/\/[^\s<>"']+\/api\/v1\/mobile\/payment-receipts\/images\/[0-9a-f-]{36}\?s=[0-9a-f]{64}$/i.test(uploaded.imageUrl))
+    throw Error('El Administrador no devolvió una URL HTTPS válida del comprobante.');
+   const prepareAt=performance.now();
+   b3FlowTrace('FORM2_PREPARE_START');
+   await api.preparePaymentConfirmation(api.readInteraction(),st.mode==='pickup'?pickupPaymentForm(uploaded.imageUrl):paymentConfirmationForm(uploaded.imageUrl));
+   b3FlowTrace('FORM2_PREPARE_DONE',performance.now()-prepareAt);
+  }
+  paymentFormPhase='form';
+  const screenAt=performance.now();
   screen('paymentWaiting');
+  b3FlowTrace('FORM2_WAIT_SCREEN_RENDERED',performance.now()-screenAt);
+  b3FlowTrace('FORM2_CLICK_TO_POST_READY',performance.now()-flowAt);
   b3FlowTrace('PAYMENT_FORM_SEND_START');
   const paymentSendAt=performance.now();
   await api.sendPaymentConfirmation(api.readInteraction());
   b3FlowTrace('PAYMENT_FORM_SEND_TO_ACK',performance.now()-paymentSendAt);
+  b3FlowTrace('FORM2_CLICK_TO_ACK',performance.now()-flowAt);
   b3ConversationMark(entry.interactionId,'paymentFormAck');
   if(st.stage==='paymentWaiting')render();
   // The second FORM stays inside the same WSS conversation subscription.
   syncOrderSocket(api.readInteraction());
   schedulePaymentDecisionPoll(1000);
  }catch(error){
+  b3FlowTrace('FORM2_SUBMIT_FAILED',performance.now()-flowAt);
   paymentFormError=String(error?.message||'No se pudo confirmar el envío del formulario');
   const confirmation=api.readInteraction()?.paymentConfirmation;
   // A local validation rejection cannot have reached HTTP. Keep the user on
@@ -3747,29 +4007,49 @@ async function submitPaymentForm(){
   else if(confirmation&&st.stage!=='paymentWaiting')screen('paymentWaiting');
   else render();
  }finally{
-  paymentFormBusy=false;
+  paymentFormBusy=false;paymentFormPhase='';
   if(['paymentProofPreview','paymentWaiting'].includes(st.stage))render();
  }
 }
-function schedulePaymentDecisionPoll(delay=8500,wsWake=false){
+let paymentWsWakeQueued=false;
+function schedulePaymentDecisionPoll(delay=4500,wsWake=false){
  if(paymentDecisionTimer!==null)clearTimeout(paymentDecisionTimer);
  paymentDecisionTimer=null;
- if(paymentDecisionBusy||window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation?.status!=='SENT')return;
- paymentDecisionTimer=setTimeout(()=>{paymentDecisionTimer=null;void pollPaymentDecision()},
+ if(window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation?.status!=='SENT')return;
+ // Retain incoming chat events while an authenticated status GET is running.
+ // Never lose the next agent reply or create a concurrent HTTP request.
+ if(paymentDecisionBusy){
+  if(wsWake){
+   paymentWsWakeQueued=true;
+   b3FlowTrace('PAYMENT_WSS_HINT_QUEUED');
+  }
+  return;
+ }
+ paymentDecisionTimer=setTimeout(()=>{paymentDecisionTimer=null;void pollPaymentDecision(wsWake)},
   Math.max(wsWake?100:1000,delay));
 }
-async function pollPaymentDecision(){
- if(paymentDecisionBusy)return;
+async function pollPaymentDecision(wsWake=false){
+ if(paymentDecisionBusy){
+  if(wsWake){
+   paymentWsWakeQueued=true;
+   b3FlowTrace('PAYMENT_WSS_HINT_QUEUED');
+  }
+  return;
+}
  const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
  if(entry?.paymentConfirmation?.status!=='SENT')return;
- paymentDecisionBusy=true;let delay=8500;
+ paymentDecisionBusy=true;let delay=4500;
  try{
   const started=performance.now();
   b3FlowTrace('PAYMENT_VERIFY_START',
    b3ConversationElapsed(entry.interactionId,'paymentFormAck'));
-  const result=await api.pollPaymentConfirmation(entry);
+  b3FlowTrace(wsWake?'PAYMENT_VERIFY_WSS_START':'PAYMENT_VERIFY_FALLBACK_START');
+  const result=await api.pollPaymentConfirmation(entry,{wsWake});
   b3FlowTrace('PAYMENT_CHAT_STATUS_VERIFIED',performance.now()-started);
   b3OrderTiming('payment_status',started);
+  if(!['ACCEPTED','REJECTED'].includes(result.decision))
+   b3FlowTrace('PAYMENT_VERIFY_STILL_PENDING',performance.now()-started);
+  if(result.status==='EXPIRED'){showLocalPaymentExpiry(api.readInteraction());return;}
   if(['ACCEPTED','REJECTED'].includes(result.decision)){
    b3FlowTrace(result.decision==='ACCEPTED'?'PAYMENT_ACCEPT_VERIFIED':'PAYMENT_REJECT_VERIFIED',
     b3ConversationElapsed(entry.interactionId,'paymentFormAck'));
@@ -3779,16 +4059,23 @@ async function pollPaymentDecision(){
     if(current.orderForm?.title==='VALIDACIÓN DE RECOJO')recordVerifiedPickupOrder(current);
     else recordVerifiedPaymentOrder(current);
    }
+   if(result.decision==='REJECTED')closeCancelledTerminal(current,'PAYMENT_REJECTED');
    revealVerifiedResponse(current,'payment',result.decision);
    return;
   }
  }catch(error){
-  delay=error?.httpStatus===429?65000:8000;
+  b3FlowTrace('PAYMENT_VERIFY_FAILED');
+  delay=error?.httpStatus===429?65000:5000;
   paymentFormError='No pudimos actualizar la respuesta. La solicitud sigue registrada.';
   if(st.stage==='paymentWaiting')render();
  }finally{
   paymentDecisionBusy=false;
-  if(api.readInteraction()?.paymentConfirmation?.status==='SENT')schedulePaymentDecisionPoll(delay);
+  if(api.readInteraction()?.paymentConfirmation?.status==='SENT'){
+   const wake=paymentWsWakeQueued;
+   paymentWsWakeQueued=false;
+   if(wake)b3FlowTrace('PAYMENT_WSS_HINT_REPLAY');
+   schedulePaymentDecisionPoll(wake?100:delay,wake);
+  }else paymentWsWakeQueued=false;
  }
 }
 let pickupRequestBusy=false,pickupRequestError='';
@@ -3821,7 +4108,9 @@ async function submitPickupRequest(){
    catalogRevision:publishedRevision,items,customer:{
     firstName:String(st.profile.first||'').trim(),lastName:String(st.profile.last||'').trim(),
     phone:internationalMobile(st.profile.phone),mode:'pickup'
-   },orderForm:form});
+   },orderForm:form,orderAcceptanceRequired:publishedOrderAcceptance.enabled,orderAcceptanceMinutes:publishedOrderAcceptance.minutes});
+  const availability=await api.checkAgentAvailability({appId:APP_ID,storeId:selected.id});
+  if(!availability.available)throw Error('La tienda seleccionada no tiene un agente disponible en este momento.');
   await api.createInteraction(entry);
   const current=api.readInteraction?.()||entry;
   if(current.interactionId&&current.messageDelivered!==true)ensureFormDelivery(current);
@@ -3837,16 +4126,22 @@ async function submitPickupRequest(){
 }
 function completeAcceptedPickup(entry){
  const transitionStarted=performance.now();
- if(entry?.status!=='ACCEPTED'||entry.agentDecision!=='ACCEPTED'||entry.messageDelivered!==true)return;
+ if(!window.B3OrderAvailability.hasOrderApproval(entry)||entry.messageDelivered!==true)return;
  if(st.mode!=='pickup'||entry.body?.storeId!==st.store)return;
  const api=window.B3OrderAvailability;
  try{
-  api.startLocalPaymentWindow(entry,publishedPaymentWaitMinutes);
+  api.startLocalPaymentWindow(entry,publishedPaymentWaitMinutes,publishedPaymentTimeEnabled);
   pickupRequestError='';
   if(st.stage==='availability'){screen('payment');b3OrderTiming('pickup_approval_to_payment_screen',transitionStarted)}
  }
  catch(error){pickupRequestError=String(error.message||'No se pudo habilitar el pago');render();}
 }
+function firstFormClock(entry){
+ if(entry?.status!=='PENDING'||entry.orderAcceptanceRequired!==true||!Number.isFinite(entry.orderAcceptanceDeadline))return '';
+ const seconds=Math.max(0,Math.ceil((entry.orderAcceptanceDeadline-Date.now())/1000));
+ return String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
+}
+function firstFormClockHtml(entry){const label=firstFormClock(entry);return label?'<div class="b3-checkout-clock" role="status">Tiempo para confirmar tu pedido: <strong data-first-form-clock>'+label+'</strong></div>':'';}
 function pickupAgentWaitView(entry,{preparing=false}={}){
  const confirmed=!!entry?.interactionId;
  const delivered=entry?.messageDelivered===true;
@@ -3859,11 +4154,9 @@ function pickupAgentWaitView(entry,{preparing=false}={}){
  return `<div class="page b3-single-wait">${heading('Validación de recojo','app')}
  <section class="b3-single-wait-main" aria-live="polite" role="status">
   <span class="b3-single-wait-label">POLLOS B3 · PIDE Y RETIRA</span>
-  <div class="b3-checkout-orbit" aria-hidden="true">
-   <div class="b3-checkout-orbit-core">${ic('store',31)}</div>
-   <i class="b3-orbit-particle first"></i><i class="b3-orbit-particle second"></i>
-  </div>
+  <div style="width:min(72vw,240px);margin:12px auto 18px;display:grid;place-items:center"><img src="images/b3_wait_first_form.webp" alt="Pollos B3 · Esperando confirmación" width="567" height="600" style="display:block;width:100%;height:auto;object-fit:contain" onerror="this.onerror=null;this.src='images/pollosb3-header-logo.png'"></div>
   <h2>${esc(title)}</h2><p class="b3-single-wait-detail">${esc(detail)}</p>
+  ${firstFormClockHtml(entry)}
   <div class="b3-single-wait-progress" aria-label="Progreso de la solicitud">
    <span class="${confirmed?'complete':'current'}">${ic(confirmed?'check':'clock',16)} Solicitud</span>
    <span class="${confirmed&&delivered?'complete':confirmed?'current':''}">${ic(confirmed&&delivered?'check':'clock',16)} Detalle</span>
@@ -3934,9 +4227,159 @@ const B3_CHAT_ACTIVITY=Object.freeze({
 });
 const b3ChatSent=new Map();
 const b3ChatReceived=new Map();
+// Track only authenticated advisor message IDs, never guessed socket updates.
+// Persist last-observed and unread IDs per interaction to survive WebView restarts
+// without vibrating twice for the same reply or leaking message content.
+const B3_CHAT_OBSERVED_KEY='b3-chat-observed-advisor-ids-v1';
+const B3_CHAT_UNREAD_KEY='b3-chat-unread-advisor-ids-v1';
+const b3ChatObservedIds=new Map();
+const b3ChatUnreadIds=new Map();
+function chatStoredIds(storageKey,id){
+ try{
+  const all=JSON.parse(localStorage.getItem(storageKey)||'{}');
+  const ids=all?.[id];
+  return Array.isArray(ids)?ids.filter(x=>typeof x==='string'&&/^[0-9a-f-]{36}$/i.test(x)).slice(-80):[];
+ }catch(_){return []}
+}
+function persistChatIds(storageKey,id,ids){
+ try{
+  const raw=JSON.parse(localStorage.getItem(storageKey)||'{}');
+  const records=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
+  if(ids.length)records[id]=ids.slice(-80);else delete records[id];
+  const keep=Object.keys(records).slice(-50);
+  localStorage.setItem(storageKey,JSON.stringify(Object.fromEntries(keep.map(k=>[k,records[k]]))));
+ }catch(_){/* Notifications must not depend on localStorage availability. */}
+}
+function chatUnreadIds(id){
+ if(!id)return [];
+ if(!b3ChatUnreadIds.has(id))b3ChatUnreadIds.set(id,chatStoredIds(B3_CHAT_UNREAD_KEY,id));
+ return b3ChatUnreadIds.get(id);
+}
+function syncChatUnreadButton(){
+ const current=window.B3OrderAvailability?.readInteraction?.();
+ const count=chatUnreadIds(current?.interactionId).length;
+ let button=root.querySelector('.persistent-chat');
+ // The home/catalogue deliberately has no permanent chat FAB. Surface one
+ // only for a real unread advisor reply so the customer can notice it while
+ // browsing products, then remove it after the chat is opened.
+ if(!button&&count>0&&st.stage==='app'){
+  button=document.createElement('button');
+  button.type='button';button.className='persistent-chat';
+  button.dataset.screen='chat';button.dataset.unreadOnly='1';
+  button.innerHTML=ic('chat',23);
+  root.appendChild(button);
+ }
+ if(!button)return;
+ if(count===0&&button.dataset.unreadOnly==='1'){button.remove();return}
+ const label=count?'Abrir chat. '+count+' mensaje'+(count===1?' nuevo':'s nuevos')+' del asesor':'Abrir chat flotante';
+ button.setAttribute('aria-label',label);
+ let badge=button.querySelector('.b3-chat-unread-count');
+ if(!count){badge?.remove();return}
+ if(!badge){
+  badge=document.createElement('span');
+  badge.className='b3-chat-unread-count';
+  badge.setAttribute('aria-hidden','true');
+  button.appendChild(badge);
+ }
+ badge.textContent=String(Math.min(9,count))+(count>9?'+':'');
+}
+function markChatRepliesSeen(id){
+ if(!id)return;
+ b3ChatUnreadIds.set(id,[]);
+ persistChatIds(B3_CHAT_UNREAD_KEY,id,[]);
+ syncChatUnreadButton();
+}
+function vibrateVerifiedChatReply(){
+ if(document.visibilityState!=='visible')return;
+ try{
+  if(typeof window.AndroidBridge?.vibrateChatReply==='function'){
+   window.AndroidBridge.vibrateChatReply();return;
+  }
+  navigator.vibrate?.(160);
+ }catch(_){}
+}
+function observeVerifiedAdvisorMessages(entry,messages,{realtime=false}={}){
+ if(!entry?.interactionId||entry.agentDecision!=='ACCEPTED'||entry.status!=='ACCEPTED'||
+    !Array.isArray(messages))return;
+ const id=entry.interactionId;
+ const latest=[...new Set(messages.filter(m=>m&&typeof m.id==='string'&&
+  /^[0-9a-f-]{36}$/i.test(m.id)&&typeof m.text==='string').map(m=>m.id))];
+ if(!b3ChatObservedIds.has(id)){
+  const saved=chatStoredIds(B3_CHAT_OBSERVED_KEY,id);
+  const prior=Array.isArray(entry.agentMessages)?
+   entry.agentMessages.filter(m=>m&&typeof m.id==='string').map(m=>m.id):[];
+  b3ChatObservedIds.set(id,[...new Set(saved.length?saved:prior)].slice(-80));
+ }
+ const known=b3ChatObservedIds.get(id),seen=new Set(known);
+ const incoming=latest.filter(messageId=>!seen.has(messageId));
+ if(incoming.length){
+  const combined=[...known,...incoming].slice(-80);
+  b3ChatObservedIds.set(id,combined);
+  persistChatIds(B3_CHAT_OBSERVED_KEY,id,combined);
+  // A first history replay is not an incoming alert, unless WSS delivered
+  // a realtime hint for this interaction. Subsequent verified IDs are new.
+  if(realtime||known.length>0){
+   const open=!!chatOverlay&&chatEntry()?.interactionId===id;
+   if(!open){
+    const unread=chatUnreadIds(id);
+    const existing=new Set(unread);
+    for(const key of incoming)if(!existing.has(key))unread.push(key);
+    if(unread.length>40)unread.splice(0,unread.length-40);
+    persistChatIds(B3_CHAT_UNREAD_KEY,id,unread);
+    syncChatUnreadButton();
+   }
+   // Exactly one vibration for a verified batch, not per socket retry.
+   vibrateVerifiedChatReply();
+   b3FlowTrace('CHAT_AGENT_REPLY_NEW');
+  }
+ }
+}
 const b3ChatPendingRefresh=new Set();
 let b3ChatFallbackTimer=null;
 const B3_CONFIRMED_CHAT_KEY='b3-confirmed-customer-chat-v1';
+// Server timestamps and Android device time can differ. Keep the first
+// observed order by message key, so WSS snapshots never reorder bubbles.
+const B3_CHAT_ORDER_KEY='b3-visible-chat-sequence-v1';
+const b3ChatVisibleSequences=new Map();
+function stableChatTimeline(interactionId,items){
+ const sorted=items.slice().sort((a,b)=>a.time-b.time||a.order-b.order||a.index-b.index);
+ if(!interactionId)return sorted;
+ let known=b3ChatVisibleSequences.get(interactionId);
+ if(!known){
+  try{
+   const raw=JSON.parse(localStorage.getItem(B3_CHAT_ORDER_KEY)||'{}');
+   const arr=raw?.[interactionId];
+   known=Array.isArray(arr)?arr.filter(x=>typeof x==='string'&&x.length<=90).slice(-200):[];
+  }catch(_){known=[]}
+  b3ChatVisibleSequences.set(interactionId,known);
+ }
+ const seen=new Set(known);
+ let changed=false;
+ // Newly observed messages append after earlier visible ones in verified
+ // history order. Existing chat bubbles never jump when a timestamp differs.
+ for(const item of sorted){
+  if(item.kind==='live'||seen.has(item.key))continue;
+  seen.add(item.key);known.push(item.key);changed=true;
+ }
+ if(changed){
+  if(known.length>200)known.splice(0,known.length-200);
+  try{
+   const raw=JSON.parse(localStorage.getItem(B3_CHAT_ORDER_KEY)||'{}');
+   const entries=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
+   entries[interactionId]=known;
+   const keep=Object.keys(entries).slice(-40);
+   localStorage.setItem(B3_CHAT_ORDER_KEY,JSON.stringify(Object.fromEntries(keep.map(k=>[k,entries[k]]))));
+  }catch(_){/* Chat display must never depend on localStorage access. */}
+ }
+ const sequence=new Map(known.map((key,i)=>[key,i]));
+ return sorted.sort((a,b)=>{
+  const an=sequence.get(a.key),bn=sequence.get(b.key);
+  if(an!==undefined&&bn!==undefined)return an-bn;
+  if(an!==undefined)return -1;
+  if(bn!==undefined)return 1;
+  return a.time-b.time||a.order-b.order||a.index-b.index;
+ });
+}
 let b3ChatInteractionId=null;
 function chatEntry(){
  const api=window.B3OrderAvailability;
@@ -3967,23 +4410,18 @@ function openOrderConversation(id){
 }
 // Both the transcript and the send preflight share one authenticated status
 // read per order, avoiding a false "closed" while the initial history loads.
-const b3ChatReadPromises=new Map();
-function readVerifiedChatState(entry){
- const id=entry?.interactionId,api=window.B3OrderAvailability;
- if(!id||!api?.readTrackingMessages)
+function readVerifiedChatState(entry,{background=false,wsWake=false,chatNotification=false}={}){
+ const api=window.B3OrderAvailability;
+ if(!entry?.interactionId||!api?.readTrackingMessages)
   return Promise.reject(Error('No se puede verificar esta conversación.'));
- if(b3ChatReadPromises.has(id))return b3ChatReadPromises.get(id);
- const operation=Promise.resolve().then(()=>api.readTrackingMessages(entry));
- const shared=operation.finally(()=>{
-  if(b3ChatReadPromises.get(id)===shared)b3ChatReadPromises.delete(id);
- });
- b3ChatReadPromises.set(id,shared);
- return shared;
+ // The API coalesces and promotes identical authenticated GETs.
+ // A second promise cache masked WebSocket priority upgrades.
+ return api.readTrackingMessages(entry,{background,wsWake,chatNotification});
 }
-async function fetchOrderChatMessages(id){
+async function fetchOrderChatMessages(id,{background=false,wsWake=false,realtime=false,chatNotification=false}={}){
  const api=window.B3OrderAvailability;
  const entry=chatEntry();
- if(entry?.interactionId!==id)return;
+ if(entry?.interactionId!==id||terminalOrderChat(id))return;
  // The conversation is already established, but there is no first agent
  // response to fetch before the opening FORM has been acknowledged.
  if(entry.messageDelivered!==true&&entry.messageDeliveryUncertain!==true&&
@@ -3991,11 +4429,19 @@ async function fetchOrderChatMessages(id){
   refreshChatTimeline();
   return;
  }
- if(b3ChatStatusInFlight.has(id)){b3ChatPendingRefresh.add(id);return}
+ if(b3ChatStatusInFlight.has(id)){
+  if(wsWake)void readVerifiedChatState(entry,{wsWake:true}).catch(()=>{});
+  b3ChatPendingRefresh.add(id);return;
+ }
  b3ChatStatusInFlight.add(id);
  try{
-  const result=await readVerifiedChatState(entry);
-  if(result.available===true)b3ChatReceived.set(id,result.messages);
+  const result=await readVerifiedChatState(entry,{background,wsWake,chatNotification});
+  if(result.available===true){
+   b3ChatReceived.set(id,result.messages);
+   const order=st.orders?.find(o=>o?.interactionId===id);
+   applyVerifiedTrackingMessages(order,result.messages);
+   if(!terminalOrderChat(id))observeVerifiedAdvisorMessages(entry,result.messages,{realtime});
+  }
   observeChatConversationState(id,result.conversationState);
   // The chat has already received the authenticated status response used by
   // normal approval polling. Reuse it rather than waiting for a second GET.
@@ -4021,29 +4467,49 @@ async function fetchOrderChatMessages(id){
  finally{
   b3ChatStatusInFlight.delete(id);
   if(chatEntry()?.interactionId===id)refreshChatTimeline();
-  if(b3ChatPendingRefresh.delete(id)&&chatOverlay&&chatEntry()?.interactionId===id)
-   void fetchOrderChatMessages(id);
+  if(b3ChatPendingRefresh.delete(id)&&!terminalOrderChat(id)){
+   const opened=chatOverlay?chatEntry():null;
+   const current=window.B3OrderAvailability?.readInteraction?.();
+   if(opened?.interactionId===id||!chatOverlay&&current?.interactionId===id&&
+      current.agentDecision==='ACCEPTED')
+    void fetchOrderChatMessages(id,{background:!chatOverlay});
+  }
  }
 }
 
 let b3ChatBusy=false;
 const b3ChatClosedByServer=new Set();
-const b3TerminalChatIds=new Set();
+const b3TerminalChatIds=new Set(JSON.parse(localStorage.getItem('b3-terminal-chat-ids-v1')||'[]'));
+function terminalOrderChat(id){
+ return !!id&&(b3TerminalChatIds.has(id)||!!st.orders?.some(o=>o?.interactionId===id&&['DELIVERED','CANCELLED'].includes(o.status)));
+}
 // Keep the terminal chat readable, but stop its socket without touching
 // another order's currently active conversation.
+function closeCancelledTerminal(entry,cause){
+ if(!entry?.interactionId)return;
+ const api=window.B3OrderAvailability;
+ try{api.queueCommunicationClose(entry,'CLIENT_CANCELLED');console.info('[B3] COMMUNICATION_CLOSE_REQUEST',cause);}
+ catch(error){console.warn('[B3] close queue failed',cause,error?.name);}
+ finishTerminalOrderCommunication(entry.interactionId);
+ void api.flushCommunicationCloses();
+}
 function finishTerminalOrderCommunication(interactionId){
  if(!interactionId)return;
  b3TerminalChatIds.add(interactionId);
+ try{localStorage.setItem('b3-terminal-chat-ids-v1',JSON.stringify([...b3TerminalChatIds]));}catch(error){console.warn('[B3] terminal persistence failed',error?.name);}
  const opening=b3WsOpeningRechecks.get(interactionId);
  if(opening!==undefined){clearTimeout(opening);b3WsOpeningRechecks.delete(interactionId)}
  const timer=b3ChatEventTimers.get(interactionId);
  if(timer!==undefined){clearTimeout(timer);b3ChatEventTimers.delete(interactionId)}
  b3ChatPendingRefresh.delete(interactionId);
- if(chatOverlay&&chatEntry()?.interactionId===interactionId)refreshChatTimeline();
+ if(chatOverlay&&chatEntry()?.interactionId===interactionId){
+  if(b3ChatFallbackTimer!==null){clearInterval(b3ChatFallbackTimer);b3ChatFallbackTimer=null}
+  refreshChatTimeline();
+ }
  syncOrderSocket(window.B3OrderAvailability?.readInteraction?.());
 }
 function chatWritable(entry){
- if(!entry||entry.agentDecision!=='ACCEPTED'||entry.status!=='ACCEPTED'||
+ if(!window.B3OrderAvailability.hasOrderApproval(entry)||
     !entry.interactionId||['CLOSED','RESOLVED'].includes(entry.operationalConversationStatus)||
     b3ChatClosedByServer.has(entry.interactionId)||
     b3TerminalChatIds.has(entry.interactionId)||
@@ -4063,20 +4529,20 @@ function observeChatConversationState(interactionId,state){
  }
 }
 const b3ChatStatusInFlight=new Set();
-async function verifyChatStillOpen(entry){
- if(!chatWritable(entry))return false;
- try{
-  const result=await readVerifiedChatState(entry);
-  observeChatConversationState(entry.interactionId,result.conversationState);
-  // A closed or resolved state is terminal, and accepting a request alone
-  // never overrides that decision. A missing state is still protected by
-  // the authoritative server-side send endpoint.
-  return chatEntry()?.interactionId===entry.interactionId&&chatWritable(entry);
- }catch(error){
-  console.warn('[B3 chat] Could not verify conversation state',error?.message||'STATUS_UNAVAILABLE');
-  return false;
- }
-}
+// An unconfirmed customer message appears immediately but is never shown as
+// delivered until the server replies with a verified messageId.
+const b3ChatSending=new Map();
+window.addEventListener('b3-chat-send-traffic',event=>{
+ if(!chatOverlay)return;
+ const id=chatEntry()?.interactionId;
+ const pending=b3ChatSending.get(id);
+ if(!pending)return;
+ const state=event?.detail?.state;
+ if(state!=='QUEUED'&&state!=='HTTP_START')return;
+ pending.state=state;
+ if(state==='QUEUED')b3FlowTrace('CHAT_SEND_WAIT_BUDGET');
+ refreshChatTimeline();
+});
 async function sendChatTextFromOverlay(){
  if(b3ChatBusy||!chatOverlay)return;
  const input=chatOverlay.querySelector('#b3-chat-input');
@@ -4086,37 +4552,46 @@ async function sendChatTextFromOverlay(){
  if(!chatWritable(entry)||!text||text.length>2000)return;
  const id=entry.interactionId;
  b3ChatBusy=true;
+ const key=window.B3OrderAvailability.newChatMessageKey();
+ const sentAt=Date.now();
+ b3ChatSending.set(id,{id:key,text,at:sentAt,state:'HTTP_START'});
  const send=chatOverlay.querySelector('[data-chat-send]');
- if(send)send.disabled=true;
  if(error)error.textContent='';
+ if(send)send.disabled=true;
+ refreshChatTimeline();
  try{
-  if(!await verifyChatStillOpen(entry)){
-   if(chatEntry()?.interactionId===id&&error?.isConnected)
-    error.textContent='No se pudo verificar que la conversación siga abierta. Intenta nuevamente.';
-   if(chatEntry()?.interactionId===id)refreshChatTimeline();
-   return;
-  }
-  // Approval may change while the authenticated state check is pending.
-  // Recheck the exact currently opened interaction immediately before sending.
+  // The Android client already has an authenticated ACCEPTED decision.
+  // The Admin POST endpoint checks session and conversation state itself;
+  // a redundant GET before every text message consumed a shared POST slot.
   const latest=chatEntry();
   if(latest?.interactionId!==id||!chatWritable(latest))return;
-  // New key for each independent customer message. No automatic retry on uncertainty.
-  const key=window.B3OrderAvailability.newChatMessageKey();
+  // Never retry automatically. The pending bubble keeps the same key
+  // after the HTTP acknowledgement, avoiding a visual reorder.
+  const started=performance.now();
+  b3FlowTrace('CHAT_SEND_START');
   await window.B3OrderAvailability.sendCustomerChatText(latest,text,key);
+  b3FlowTrace('CHAT_SEND_ACK',performance.now()-started);
   const sent=b3ChatSent.get(id)||[];
-  sent.push({id:key,text,at:Date.now()});
+  sent.push({id:key,text,at:sentAt});
   b3ChatSent.set(id,sent.slice(-40));
   saveConfirmedChatMessage(id,sent[sent.length-1]);
-  if(chatEntry()?.interactionId===id&&input?.isConnected){
+  if(chatEntry()?.interactionId===id&&input?.isConnected&&input.value.trim()===text)
    input.value='';
-   refreshChatTimeline();
-  }
  }catch(e){
+  b3FlowTrace('CHAT_SEND_FAILED');
   if(chatEntry()?.interactionId===id&&error?.isConnected)
-   error.textContent='No se confirmó el envío. Verifica el chat antes de reintentar.';
+   error.textContent=e?.httpStatus===429?
+    'Hay demasiadas consultas por ahora. Espera antes de intentar otro mensaje.':
+    e?.httpStatus===409?'El servidor no aceptó el mensaje. Se verificará el estado del chat.':
+    'No se confirmó el envío. Verifica el chat antes de reintentar.';
+  if(e?.httpStatus===409&&chatEntry()?.interactionId===id)
+   void fetchOrderChatMessages(id,{wsWake:true});
  }finally{
+  b3ChatSending.delete(id);
   b3ChatBusy=false;
-  if(send?.isConnected&&chatEntry()?.interactionId===id)send.disabled=!chatWritable(chatEntry());
+  if(chatEntry()?.interactionId===id)refreshChatTimeline();
+  if(send?.isConnected&&chatEntry()?.interactionId===id)
+   send.disabled=!chatWritable(chatEntry());
  }
 }
 function chatTranscript(){
@@ -4125,16 +4600,18 @@ function chatTranscript(){
  const activities=Array.isArray(entry.activity)?entry.activity.filter(x=>x&&
    Object.prototype.hasOwnProperty.call(B3_CHAT_ACTIVITY,x.type)&&Number.isFinite(x.at)):[];
  const lines=activities.map((item,i)=>({kind:'system',
-   text:B3_CHAT_ACTIVITY[item.type],time:item.at,order:i}));
+   key:'system:'+item.type+':'+item.at,
+   text:B3_CHAT_ACTIVITY[item.type],time:item.at,order:i,index:i}));
  if(entry.interactionId&&!activities.some(x=>x.type==='created'))
-   lines.push({kind:'system',text:'Esta solicitud fue registrada anteriormente.',
-     time:Number(entry.createdAt)||Date.now(),order:2});
+   lines.push({kind:'system',key:'system:created:'+entry.createdAt,
+     text:'Esta solicitud fue registrada anteriormente.',
+     time:Number(entry.createdAt)||Date.now(),order:2,index:lines.length});
  if(entry.status==='SUBMITTING'&&!entry.interactionId)
-   lines.push({kind:'live',text:'Confirmando el registro de tu solicitud. No se enviará un pedido duplicado.',time:Date.now(),order:100});
+   lines.push({kind:'live',key:'live:submitting',text:'Confirmando el registro de tu solicitud. No se enviará un pedido duplicado.',time:Date.now(),order:100,index:lines.length});
  else if(entry.interactionId&&entry.body?.customer&&entry.messageDelivered!==true)
-   lines.push({kind:'live',text:'La interacción existe. El detalle sigue pendiente de confirmación; continuamos consultando al asesor.',time:Date.now(),order:100});
+   lines.push({kind:'live',key:'live:detail',text:'La interacción existe. El detalle sigue pendiente de confirmación; continuamos consultando al asesor.',time:Date.now(),order:100,index:lines.length});
  else if(['PENDING','ACCEPTED'].includes(entry.status)&&entry.agentDecision!=='ACCEPTED'&&entry.agentDecision!=='REJECTED')
-   lines.push({kind:'live',text:'Esperando la respuesta de la sede. Actualizaremos el chat al recibirla.',time:Date.now(),order:100});
+   lines.push({kind:'live',key:'live:response',text:'Esperando la respuesta de la sede. Actualizaremos el chat al recibirla.',time:Date.now(),order:100,index:lines.length});
  const messages=b3ChatReceived.get(entry.interactionId)||
   (Array.isArray(entry.agentMessages)?entry.agentMessages:[]);
  const seen=new Set();
@@ -4143,20 +4620,25 @@ function chatTranscript(){
    const date=Date.parse(msg.createdAt);
    if(!Number.isFinite(date))continue;
    seen.add(msg.id);
-   lines.push({kind:'advisor',text:msg.text,time:date,order:50});
+   lines.push({kind:'advisor',key:'chat:'+msg.id,text:msg.text,time:date,order:50,index:lines.length});
  }
  const seenCustomer=new Set();
  for(const msg of [...confirmedChatMessages(entry.interactionId),...(b3ChatSent.get(entry.interactionId)||[])]){
   if(seenCustomer.has(msg.id))continue;
   seenCustomer.add(msg.id);
-  lines.push({kind:'customer',text:msg.text,time:msg.at,order:60});
+  lines.push({kind:'customer',key:'chat:'+msg.id,text:msg.text,time:msg.at,order:60,index:lines.length});
  }
- lines.sort((a,b)=>a.time-b.time||a.order-b.order);
- return lines.slice(-65).map(line=>{
+ const pending=b3ChatSending.get(entry.interactionId);
+ if(pending)lines.push({kind:'sending',key:'chat:'+pending.id,text:pending.text,time:pending.at,
+  order:65,index:lines.length,queued:pending.state==='QUEUED'});
+ const ordered=stableChatTimeline(entry.interactionId,lines);
+ return ordered.slice(-65).map(line=>{
    const date=new Date(line.time);
    const clock=Number.isFinite(date.getTime())?date.toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'}):'';
-   const who=line.kind==='customer'?'Tú':line.kind==='advisor'?'Asesor de la sede':line.kind==='live'?'En proceso':'Pollos B3 · Sistema';
-   return '<div class="b3-chat-line '+(line.kind==='customer'?'customer':line.kind==='advisor'?'advisor':line.kind==='live'?'live':'system')+'">'+
+   const who=line.kind==='customer'?'Tú':line.kind==='sending'?
+     (line.queued?'Tú · Esperando turno de envío':'Tú · Enviando…'):
+     line.kind==='advisor'?'Asesor de la sede':line.kind==='live'?'En proceso':'Pollos B3 · Sistema';
+   return '<div data-chat-key="'+esc(line.key)+'" class="b3-chat-line '+(['customer','sending'].includes(line.kind)?'customer':line.kind==='advisor'?'advisor':line.kind==='live'?'live':'system')+(line.kind==='sending'?' b3-chat-pending'+(line.queued?' b3-chat-budget-wait':''):'')+'">'+
     '<div class="b3-chat-author">'+esc(who)+'<time>'+esc(clock)+'</time></div>'+
     '<p>'+esc(line.text)+'</p></div>';
  }).join('');
@@ -4169,7 +4651,7 @@ function chatStatusLine(){
  if(entry.status==='REJECTED'||entry.agentDecision==='REJECTED')return 'Productos del pedido no confirmados';
  if(entry.agentDecision==='ACCEPTED'){
   const associated=st.orders?.find(o=>o?.interactionId===entry.interactionId);
-  if(associated?.status==='DELIVERED')return 'Pedido entregado · Historial de conversación';
+  if(associated?.status==='DELIVERED')return 'Pedido entregado · Conversación finalizada';
   if(entry.paymentConfirmation?.status==='ACCEPTED')return 'Pedido confirmado · Atención de la sede';
   if(entry.paymentExpiresAt)return 'Solicitud aceptada · Revisa tu pedido';
   if(entry.body?.customer&&entry.messageDelivered!==true)
@@ -4186,14 +4668,18 @@ function refreshChatTimeline(){
  const history=chatOverlay.querySelector('#b3-chat-history');
  if(!history)return;
  const atBottom=history.scrollHeight-history.scrollTop-history.clientHeight<90;
+ const typing=chatOverlay.querySelector('#b3-chat-input')===document.activeElement;
  const next=chatTranscript();
  if(history.innerHTML!==next){
    history.innerHTML=next;
-   if(atBottom)history.scrollTop=history.scrollHeight;
+   // Stay on the newest reply while typing, but do not interrupt a user
+   // who deliberately scrolls up to read earlier messages.
+   if(atBottom||typing)history.scrollTop=history.scrollHeight;
  }
  const status=chatOverlay.querySelector('#b3-chat-status');
  if(status)status.textContent=chatStatusLine();
  const writable=chatWritable(chatEntry());
+ window.B3OrderAvailability?.setChatPriorityActive?.(writable);
  const composer=chatOverlay.querySelector('#b3-chat-composer');
  if(composer)composer.hidden=false;
  const input=chatOverlay.querySelector('#b3-chat-input');
@@ -4231,22 +4717,30 @@ function openChatOverlay(id=null){
  if(close)close.focus({preventScroll:true});
  const list=layer.querySelector('#b3-chat-history');
  if(list)list.scrollTop=list.scrollHeight;
+ const input=layer.querySelector('#b3-chat-input');
+ if(input)input.addEventListener('focus',()=>{
+  requestAnimationFrame(()=>{if(chatOverlay===layer&&list)list.scrollTop=list.scrollHeight});
+ });
  const entry=chatEntry();
+ markChatRepliesSeen(entry?.interactionId);
+ window.B3OrderAvailability?.setChatPriorityActive?.(chatWritable(entry));
  syncOrderSocket(window.B3OrderAvailability?.readInteraction?.());
- if(entry?.interactionId)void fetchOrderChatMessages(entry.interactionId);
- // HTTP fallback while chat is visible, never one poll per order.
+ if(entry?.interactionId&&!terminalOrderChat(entry.interactionId))void fetchOrderChatMessages(entry.interactionId,{wsWake:true});
+ // WSS drives replies; sparse fallback recovers missed notifications
+ // without exhausting the shared GET/POST counter before customer text.
  if(b3ChatFallbackTimer!==null)clearInterval(b3ChatFallbackTimer);
- b3ChatFallbackTimer=setInterval(()=>{
+ if(!terminalOrderChat(entry?.interactionId))b3ChatFallbackTimer=setInterval(()=>{
   const active=chatOverlay?chatEntry():null;
   if(active?.interactionId&&document.visibilityState==='visible')
-   void fetchOrderChatMessages(active.interactionId);
- },25000);
+   void fetchOrderChatMessages(active.interactionId,{background:true});
+ },12000);
 }
 function closeChatOverlay(){
  if(!chatOverlay)return;
  chatOverlay.remove();
  chatOverlay=null;
  b3ChatInteractionId=null;
+ window.B3OrderAvailability?.setChatPriorityActive?.(false);
  if(b3ChatFallbackTimer!==null){clearInterval(b3ChatFallbackTimer);b3ChatFallbackTimer=null}
  for(const [id,timer] of b3ChatEventTimers){clearTimeout(timer);b3ChatEventTimers.delete(id)}
  b3ChatPendingRefresh.clear();
@@ -4379,6 +4873,7 @@ function saveProfile(){
  if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return toast('Verifica el correo electrónico');
  if(birthday&&(birthday>new Date().toISOString().slice(0,10)||!/^\d{4}-\d{2}-\d{2}$/.test(birthday)))return toast('Fecha de nacimiento inválida');
  st.profile={...st.profile,first,last,phone,email,birthday,marketingConsent:!!document.getElementById('profile-marketing')?.checked};
+ st.greetingProfileOwner=greetingIdentity();
  save();nav('cuenta');toast('Perfil actualizado en este dispositivo');
 }
 const b3FrequentlyAsked=[
@@ -4530,8 +5025,8 @@ function render(){
   const pending=(Array.isArray(st.orders)?st.orders:[]).find(o=>o?.deliveryNoticePending&&orderDelivered(o));
   if(pending)deliveredNoticeOrderId=pending.id;
  }
- if(visibleLiveOrder()&&!trackingPollBusy&&trackingPollTimer===null)scheduleLiveTracking(3000);else if(!visibleLiveOrder()&&trackingPollTimer!==null){clearTimeout(trackingPollTimer);trackingPollTimer=null}if(['PENDING','ACCEPTED','SUBMITTING'].includes(window.B3OrderAvailability?.readInteraction?.()?.status)&&!agentDecisionTimer&&!agentDecisionPolling)scheduleAgentDecisionPoll(1500);if(st.stage==='app'&&st.tab==='inicio'&&!homeLocationPrompted){homeLocationPrompted=true}if(window.AndroidBridge?.setSplash)window.AndroidBridge.setSplash(st.stage==='splash');let html='';if(st.stage==='splash')html=splash();else if(st.stage==='login')html=login();else if(st.stage==='app')html=main();else if(st.stage==='choice')html=choice();else if(st.stage==='scheduleChoice')html=scheduleChoice();else if(st.stage==='reservationPicker')html=reservationPicker();else if(st.stage==='pickupScheduledLocations')html=pickupScheduledLocations();else if(st.stage==='locations')html=locations();else if(st.stage==='localDetail')html=localDetail();else if(st.stage==='orderDetail')html=orderDetail();else if(st.stage==='profile')html=profileScreen();else if(st.stage==='address')html=addressesScreen();else if(st.stage==='addressEdit')html=addressEditScreen();else if(st.stage==='deliveryAddress')html=address();else if(st.stage==='availability')html=availability();else if(st.stage==='detail')html=detail();else if(st.stage==='cart')html=cart();else if(st.stage==='identity')html=identity();else if(st.stage==='phone')html=phone();else if(st.stage==='pickupRequestPending')html=pickupRequestPending();else if(st.stage==='confirmDetails')html=confirmDetails();else if(st.stage==='prepaymentReview')html=prepaymentReview();else if(st.stage==='payment')html=payment();else if(st.stage==='paymentInstructions')html=paymentInstructions();else if(st.stage==='paymentProofPreview')html=paymentProofPreview();else if(st.stage==='paymentWaiting')html=paymentWaiting();else if(st.stage==='paymentOutcome')html=paymentOutcome();else if(st.stage==='summary')html=summary();else if(st.stage==='success')html=success();else if(st.stage==='chat')html=chat();else if(st.stage==='jobs')html=jobsScreen();else if(st.stage==='vacancyDetail')html=vacancyDetail();else if(st.stage==='about')html=about();else if(st.stage==='faq')html=faqScreen();else if(st.stage==='claims')html=complaintsScreen();else if(st.stage==='privacy')html=privacyScreen();else if(st.stage==='notifications')html=notificationsScreen();else if(st.stage==='notificationDetail')html=notificationDetailScreen();else if(st.stage.startsWith('signin-'))html=signin();else html=infoScreen();root.innerHTML=html+(st.stage!=='availability'&&st.stage!=='chat'&&st.stage!=='splash'&&st.stage!=='prepaymentReview'&&st.stage!=='payment'?personalCheckoutBanner():'')+(!['splash','login','app','chat','signin-phone','signin-email'].includes(st.stage)?
-  `<button class="persistent-chat ${st.stage==='availability'?'b3-wait-chat-fab':''}" data-screen="chat" aria-label="Abrir chat flotante y regresar a mi pedido sin perder avances">${ic('chat',23)}</button>`:'')+deliveredNotice()+favoritePrompt()+reviewSheet()+marketingPrompt();if(st.stage==='app'&&st.tab==='inicio')scheduleMarketingPrompt();}
+ if(visibleLiveOrder()&&!trackingPollBusy&&trackingPollTimer===null)scheduleLiveTracking(3000);else if(!visibleLiveOrder()&&trackingPollTimer!==null){if(checkoutPrioritizesOrderSubmission())b3FlowTrace('TRACKING_AUTO_PAUSED');clearTimeout(trackingPollTimer);trackingPollTimer=null}if(['PENDING','ACCEPTED','SUBMITTING'].includes(window.B3OrderAvailability?.readInteraction?.()?.status)&&!agentDecisionTimer&&!agentDecisionPolling)scheduleAgentDecisionPoll(1500);if(st.stage==='app'&&st.tab==='inicio'&&!homeLocationPrompted){homeLocationPrompted=true}if(window.AndroidBridge?.setSplash)window.AndroidBridge.setSplash(st.stage==='splash');let html='';if(st.stage==='splash')html=splash();else if(st.stage==='login')html=login();else if(st.stage==='app')html=main();else if(st.stage==='choice')html=choice();else if(st.stage==='scheduleChoice')html=scheduleChoice();else if(st.stage==='reservationPicker')html=reservationPicker();else if(st.stage==='pickupScheduledLocations')html=pickupScheduledLocations();else if(st.stage==='locations')html=locations();else if(st.stage==='localDetail')html=localDetail();else if(st.stage==='orderDetail')html=orderDetail();else if(st.stage==='profile')html=profileScreen();else if(st.stage==='address')html=addressesScreen();else if(st.stage==='addressEdit')html=addressEditScreen();else if(st.stage==='deliveryAddress')html=address();else if(st.stage==='availability')html=availability();else if(st.stage==='detail')html=detail();else if(st.stage==='cart')html=cart();else if(st.stage==='identity')html=identity();else if(st.stage==='phone')html=phone();else if(st.stage==='pickupRequestPending')html=pickupRequestPending();else if(st.stage==='confirmDetails')html=confirmDetails();else if(st.stage==='prepaymentReview')html=prepaymentReview();else if(st.stage==='payment')html=payment();else if(st.stage==='paymentInstructions')html=paymentInstructions();else if(st.stage==='paymentProofPreview')html=paymentProofPreview();else if(st.stage==='paymentWaiting')html=paymentWaiting();else if(st.stage==='paymentOutcome')html=paymentOutcome();else if(st.stage==='summary')html=summary();else if(st.stage==='success')html=success();else if(st.stage==='chat')html=chat();else if(st.stage==='jobs')html=jobsScreen();else if(st.stage==='vacancyDetail')html=vacancyDetail();else if(st.stage==='about')html=about();else if(st.stage==='faq')html=faqScreen();else if(st.stage==='claims')html=complaintsScreen();else if(st.stage==='privacy')html=privacyScreen();else if(st.stage==='notifications')html=notificationsScreen();else if(st.stage==='notificationDetail')html=notificationDetailScreen();else if(st.stage.startsWith('signin-'))html=signin();else html=infoScreen();root.innerHTML=html+(st.stage!=='availability'&&st.stage!=='chat'&&st.stage!=='splash'&&st.stage!=='prepaymentReview'&&st.stage!=='payment'?personalCheckoutBanner():'')+(!['splash','login','app','chat','signin-phone','signin-email'].includes(st.stage)?
+  `<button class="persistent-chat ${st.stage==='availability'?'b3-wait-chat-fab':''}" data-screen="chat" aria-label="Abrir chat flotante y regresar a mi pedido sin perder avances">${ic('chat',23)}</button>`:'')+deliveredNotice()+favoritePrompt()+reviewSheet()+marketingPrompt();syncChatUnreadButton();if(st.stage==='app'&&st.tab==='inicio')scheduleMarketingPrompt();}
 function v(id){return document.getElementById(id)?.value.trim()||''}
 function checkoutSnapshot(){
  return {store:String(st.store||''),total:Math.round(orderTotal()*100),
@@ -4712,10 +5207,20 @@ async function validateCartPromotionsBeforeRequest(){
 }
 function addToCart(id,qty=1){let p=product(id);if(!p||promotionNotPurchasable(p))return false;if(activePersonalCheckout()){const draft=nextCartDraft();let found=draft.find(x=>x.id===id);if(found)found.qty=Math.min(99,found.qty+qty);else draft.push({id,qty:Math.min(99,qty)});saveNextCartDraft(draft)}else{let found=st.cart.find(x=>x.id===id);if(found)found.qty+=qty;else st.cart.push({id,qty});invalidateDeliverySelection();save()}vibrateCartAddition();toast('Producto agregado',{kind:'cart',quantity:qty});return true}
 
+// WebView may lose a blob: thumbnail while the native receipt was already
+// uploaded. Hide broken-image artifacts without changing the verified state.
+root.addEventListener('error',event=>{
+ const image=event.target;
+ if(image?.tagName!=='IMG'||image.getAttribute('data-b3-receipt-preview')!=='1')return;
+ image.style.display='none';
+ const notice=image.parentElement?.querySelector('[data-b3-receipt-fallback]');
+ if(notice)notice.style.display='block';
+},true);
 root.addEventListener('click',async e=>{
+ if(e.target.closest('[data-favorite-close]')||e.target.matches('[data-favorite-backdrop]')){dismissFavoritePrompt();return}
  const chatButton=e.target.closest('[data-order-chat]');
  if(chatButton){openOrderConversation(chatButton.dataset.orderChat);return}
- const orderFilter=e.target.closest('[data-orders-filter]');if(orderFilter){const next=orderFilter.dataset.ordersFilter;if(['all','active','history'].includes(next)){b3OrdersFilter=next;render()}return}if(e.target.closest('[data-splash-retry]')){void initializeCatalogAtSplash();return}let b=e.target.closest('[data-delivery-notice-ok],[data-notification-open],[data-notification-catalog],[data-marketing-first-accept],[data-marketing-first-later],[data-marketing-toggle],[data-notifications-refresh],[data-order-open],[data-demo-next],[data-repeat-order],[data-fav-reorder],[data-fav-remove],[data-accept-favorite],[data-decline-favorite],[data-open-review],[data-review-backdrop],[data-review-close],[data-review-star],[data-review-tag],[data-review-send],[data-privacy-clear],[data-privacy-law],[data-book-open],[data-book-guidance],[data-profile-save],[data-address-create],[data-address-edit],[data-address-delete],[data-address-default],[data-address-choose],[data-address-save],[data-vacancy],[data-apply-vacancy],[data-home-store],[data-home-store-close],[data-home-store-mode],[data-home-local],[data-open-fulfillment],[data-modal-mode],[data-modal-save-delivery],[data-modal-pickstore],[data-modal-close],[data-modal-back],[data-gps],[data-pickup-origin-save],[data-clearsearch],[data-tab],[data-screen],[data-guest],[data-schedule-choice],[data-reservation-verify],[data-reservation-next],[data-pickup-scheduled-store],[data-reservation-retry],[data-reservation-address],[data-reservation-address-save],[data-reservation-pay],[data-reservation-cash-mode],[data-mode],[data-store],[data-pickstore],[data-fulfillment],[data-start],[data-product],[data-quick],[data-add],[data-qty],[data-filter],[data-carousel],[data-promo],[data-local],[data-cartdelta],[data-remove],[data-prepay-payment],[data-prepay-add],[data-prepay-cancel],[data-prepay-retry],[data-checkout-return],[data-checkout-leave],[data-checkout-cancel],[data-availability-continue],[data-quote-retry],[data-change-fulfillment],[data-availability-pickup],[data-rejected-new-catalog],[data-availability-retry],[data-identity-next],[data-phone-next],[data-address-next],[data-review-confirm],[data-review-edit],[data-pay],[data-payment-start],[data-payment-done],[data-payment-save-image],[data-payment-confirm],[data-pay-next],[data-confirm],[data-google-login],[data-phone-continue],[data-logout],[data-openmaps],[data-clear]');if(!b)return;
+ const orderFilter=e.target.closest('[data-orders-filter]');if(orderFilter){const next=orderFilter.dataset.ordersFilter;if(['all','active','history'].includes(next)){b3OrdersFilter=next;render()}return}if(e.target.closest('[data-splash-retry]')){void initializeCatalogAtSplash();return}let b=e.target.closest('[data-delivery-notice-ok],[data-notification-open],[data-notification-catalog],[data-marketing-first-accept],[data-marketing-first-later],[data-marketing-toggle],[data-notifications-refresh],[data-order-open],[data-demo-next],[data-repeat-order],[data-fav-reorder],[data-fav-remove],[data-accept-favorite],[data-decline-favorite],[data-open-review],[data-review-backdrop],[data-review-close],[data-review-star],[data-review-tag],[data-review-send],[data-privacy-clear],[data-privacy-law],[data-book-open],[data-book-guidance],[data-profile-save],[data-address-create],[data-address-edit],[data-address-delete],[data-address-default],[data-address-choose],[data-address-save],[data-vacancy],[data-apply-vacancy],[data-home-store],[data-home-store-close],[data-home-store-mode],[data-home-local],[data-open-fulfillment],[data-modal-mode],[data-modal-save-delivery],[data-modal-pickstore],[data-modal-close],[data-modal-back],[data-gps],[data-pickup-origin-save],[data-clearsearch],[data-tab],[data-screen],[data-guest],[data-schedule-choice],[data-reservation-verify],[data-reservation-next],[data-pickup-scheduled-store],[data-reservation-retry],[data-reservation-address],[data-reservation-address-save],[data-reservation-pay],[data-reservation-cash-mode],[data-mode],[data-store],[data-pickstore],[data-pickup-refresh],[data-fulfillment],[data-start],[data-product],[data-quick],[data-add],[data-qty],[data-filter],[data-carousel],[data-promo],[data-local],[data-cartdelta],[data-remove],[data-prepay-payment],[data-prepay-add],[data-prepay-cancel],[data-prepay-retry],[data-checkout-return],[data-checkout-leave],[data-checkout-cancel],[data-availability-continue],[data-quote-retry],[data-change-fulfillment],[data-availability-pickup],[data-rejected-new-catalog],[data-availability-retry],[data-identity-next],[data-phone-next],[data-address-next],[data-review-confirm],[data-review-edit],[data-pay],[data-payment-start],[data-payment-done],[data-payment-save-image],[data-payment-confirm],[data-pay-next],[data-confirm],[data-google-login],[data-phone-continue],[data-logout],[data-openmaps],[data-clear]');if(!b)return;
 const liveRequest=window.B3OrderAvailability?.readInteraction?.();
 if(activePersonalCheckout()&&
    (b.hasAttribute('data-identity-next')||b.hasAttribute('data-phone-next')||
@@ -4729,7 +5234,7 @@ if(b.dataset.orderOpen){
  const o=findLocalOrder(b.dataset.orderOpen);if(!o)return;
  selectedOrderId=o.id;screen('orderDetail');return;
 }
-if(b.hasAttribute('data-tracking-refresh')){void refreshLiveTracking();return}
+if(b.hasAttribute('data-tracking-refresh')){void refreshLiveTracking({manual:true});return}
 if(b.dataset.repeatOrder||b.hasAttribute('data-fav-reorder')){
  const from=b.dataset.repeatOrder?findLocalOrder(b.dataset.repeatOrder)?.items:st.favorite?.items;
  if(!Array.isArray(from)||!from.length)return;
@@ -4893,7 +5398,7 @@ if(b.dataset.scheduleChoice){
  if(choice==='now'){checkoutPending=false;resetReservationQuote();st.scheduleMode='now';st.reservationAt='';if(st.mode==='pickup')st.pickupScheduleSelected=true;save();
    if(scheduleReturnToModal){scheduleReturnToModal=false;st.stage='app';st.tab='inicio';fulfillmentModal=st.mode;render();if(st.mode==='pickup'&&API_BASE)void fetchConfig();return}
    if(st.mode==='delivery')screen('deliveryAddress');
-   else {screen('locations');if(API_BASE)void fetchConfig().then(()=>refreshPickupAgentStatus()).catch(()=>{})}
+   else screen('locations')
    return}
 }
 if(b.hasAttribute('data-reservation-address')){
@@ -4966,6 +5471,7 @@ if(b.hasAttribute('data-reservation-verify')){
  return;
 }
 if(b.dataset.mode){if(activePersonalCheckout()){returnToPersonalCheckout();return}if(st.mode!==b.dataset.mode){st.pickupScheduleSelected=false;deliveryValidationGeneration++;deliveryRequestPending=false;window.B3OrderAvailability?.clear();st.store='';st.quote=null;clearDeliveryAvailability();st.pay='';st.coords=null;if(st.cart.length)queueNotice('Modalidad modificada. Verifica productos, importes y pagos.')}st.mode=b.dataset.mode;st.scheduleMode='now';st.reservationAt='';scheduleReturnToModal=false;save();screen('scheduleChoice');return}
+if(b.hasAttribute('data-pickup-refresh')){if(!checkoutRefreshPending&&pickupAgentCheckState!=='loading')void refreshPickupAgentStatus({reloadConfig:true});return}
 if(b.dataset.store){if(st.mode==='pickup'&&!st.pickupScheduleSelected){checkoutPending=true;screen('scheduleChoice');return}void confirmStore('pickup',b.dataset.store,{showDetails:!checkoutPending});return}if(b.dataset.pickstore){if(st.mode==='pickup'&&!st.pickupScheduleSelected){checkoutPending=true;screen('scheduleChoice');return}void confirmStore('pickup',b.dataset.pickstore,{showDetails:!checkoutPending});return}
 if(b.dataset.fulfillment){st.fulfillment=b.dataset.fulfillment;render();return}
 if(b.hasAttribute('data-start')){
@@ -5117,7 +5623,7 @@ if(b.hasAttribute('data-phone-next')){
  checkoutPending=false;
  void submitPickupRequest();return}
 if(b.hasAttribute('data-payment-start')){if(st.mode==='pickup'&&!pickupPaymentReady())return toast('Primero espera la aceptación del recojo.');if(!paymentOptions().some(x=>x[0]===st.pay))return toast('Elige un método habilitado');if(st.pay==='cash'){st.cash='';paymentFormError='';screen('paymentProofPreview');return}if(!paymentImageUrl(st.pay))return toast('No hay imagen de pago configurada');screen('paymentInstructions');return}
-if(b.hasAttribute('data-payment-done')){if(isPaymentFormReady()){paymentFormError='';receiptFileSelected=false;if(receiptPreviewUrl)URL.revokeObjectURL(receiptPreviewUrl);receiptPreviewUrl='';screen('paymentProofPreview')}return}
+if(b.hasAttribute('data-payment-done')){if(isPaymentFormReady()){paymentFormError='';receiptFileSelected=false;receiptSelectedName='';if(receiptPreviewUrl)URL.revokeObjectURL(receiptPreviewUrl);receiptPreviewUrl='';screen('paymentProofPreview')}return}
 if(b.hasAttribute('data-cash-exact')){st.cash=orderTotal().toFixed(2);save();render();return}
 if(b.hasAttribute('data-payment-confirm')){if(st.pay==='cash'){const raw=v('b3-cash-amount');if(!/^\d+(?:\.\d{1,2})?$/.test(raw)||Number(raw)<orderTotal())return toast('Ingresa un monto válido igual o mayor al total');st.cash=raw;save();}void submitPaymentForm();return}
 if(b.hasAttribute('data-payment-save-image')){const url=paymentImageUrl(st.pay);if(url&&window.AndroidBridge?.downloadPaymentImage)window.AndroidBridge.downloadPaymentImage(url);else toast('La descarga de imágenes requiere una actualización de Android');return}
@@ -5158,7 +5664,7 @@ if(b.hasAttribute('data-reservation-retry')){if(reservationQuoteBusy)return;rese
  if(b.hasAttribute('data-google-login')){if(googleSignInPending)return;if(!window.AndroidBridge?.signInWithGoogle){toast('El acceso con Google requiere actualizar Android.');return}googleSignInPending=true;render();window.AndroidBridge.signInWithGoogle();return}
 
 if(b.hasAttribute('data-phone-continue')){let phone;try{phone=readPhoneFields('signin-value')}catch(error){return toast(error.message)}if(st.authProvider==='google')window.AndroidBridge?.signOutGoogle?.();st.registered=true;st.authProvider='local-phone';st.authUid='';st.authDisplayName='';st.authGoogleEmail='';st.profile.phone=phone;save();enterApp();return}
-if(b.hasAttribute('data-logout')){if(st.authProvider==='google'){window.AndroidBridge?.signOutGoogle?.();return}st.registered=false;st.authProvider='';st.authUid='';save();render();return}
+if(b.hasAttribute('data-logout')){if(st.authProvider==='google'){window.AndroidBridge?.signOutGoogle?.();return}st.registered=false;st.authProvider='';st.authUid='';delete st.greetingLastOrder;delete st.greetingProfileOwner;save();render();return}
 if(b.dataset.openmaps){if(window.AndroidBridge?.openMaps)window.AndroidBridge.openMaps(b.dataset.openmaps);else window.open(b.dataset.openmaps,'_blank');return}
 if(b.hasAttribute('data-clear')){
  void confirmB3({title:'¿Eliminar datos locales?',
@@ -5172,7 +5678,20 @@ if(b.hasAttribute('data-clear')){
 root.addEventListener('change',e=>{
  if(e.target?.id==='b3-reservation-at'){st.reservationAt=e.target.value;if(reservationQuoteController){reservationQuoteController.abort();reservationQuoteController=null}reservationQuote=null;pickupReservationQuotes=[];reservationQuoteBusy=false;reservationQuoteError='';if(st.mode==='delivery'){st.store='';st.pay=''}++reservationQuoteGeneration;save();render();if(st.mode==='delivery')scheduleReservationQuoteCheck();return}
  if(e.target?.id==='b3-reservation-cash-amount'){st.reservationCashAmount=e.target.value;save();render();return}
- if(e.target?.id!=='b3-payment-proof')return;const file=e.target.files?.[0];if(receiptPreviewUrl)URL.revokeObjectURL(receiptPreviewUrl);receiptPreviewUrl='';receiptFileSelected=false;if(!file)return;if(!['image/jpeg','image/png'].includes(file.type)||file.size>4*1024*1024||file.size===0){toast('Elige una imagen JPG o PNG de hasta 4 MB');render();return}receiptFileSelected=true;receiptPreviewUrl=URL.createObjectURL(file);render()});
+ if(e.target?.id!=='b3-payment-proof')return;
+ const file=e.target.files?.[0];
+ if(receiptPreviewUrl)URL.revokeObjectURL(receiptPreviewUrl);
+ receiptPreviewUrl='';receiptFileSelected=false;receiptSelectedName='';paymentFormError='';
+ if(!file){render();return}
+ if(!['image/jpeg','image/png'].includes(file.type)||file.size>4*1024*1024||file.size===0){
+  toast('Elige una imagen JPG o PNG de hasta 4 MB');render();return;
+ }
+ receiptFileSelected=true;receiptSelectedName=String(file.name||'').slice(0,80);
+ receiptPreviewUrl=URL.createObjectURL(file);
+ // The native file input is recreated on rendering; the explicit filename
+ // above remains visible and avoids the misleading "Sin archivo seleccionado".
+ render();
+});
 document.addEventListener('keydown',e=>{
  if(e.key!=='Escape')return;
  if(b3ConfirmDismiss){e.preventDefault();b3ConfirmDismiss();return}
@@ -5362,7 +5881,7 @@ window.b3OpenPersonalOrderNotification=(id)=>{
  if(!entry||entry.interactionId!==id)return;
  // The clock is owned by Android and already persisted for this interaction.
  // Opening a push must never ask the Administrator to initiate/check that clock.
- if(entry.paymentExpiresAt&&Date.parse(entry.paymentExpiresAt)<=Date.now()&&!entry.paymentConfirmation){
+ if(entry.paymentConfirmation?.status==='EXPIRED'||(entry.paymentConfirmation?.status==='SENT'&&Number.isFinite(entry.paymentConfirmation.deadline)&&Date.now()>=entry.paymentConfirmation.deadline)){
   showLocalPaymentExpiry(entry);
  }else returnToPersonalCheckout();
 };
@@ -5375,6 +5894,7 @@ window.b3OpenFromLink=()=>{
 };
 window.handleB3Back=()=>{
   if(b3ConfirmDismiss){b3ConfirmDismiss();return true}
+   if(favoritePromptOrderId){dismissFavoritePrompt();return true}
   if(chatOverlay){closeChatOverlay();return true}
   if(marketingPromptVisible){localStorage.setItem(MARKETING_PROMPT_KEY,'later');marketingPromptVisible=false;render();return true}
   if(locationSettingsModal){locationPromptDismissed=true;deliveryGpsRequested=false;locationSettingsModal.remove();locationSettingsModal=null;return true}
@@ -5431,16 +5951,20 @@ async function preloadInitialCatalogImages(){
 }
 async function initializeCatalogAtSplash(){
  if(splashRequestPending||st.stage!=='splash')return;
- splashRequestPending=true;splashLoadError=false;render();
+ splashRequestPending=true;splashLoadError=false;
+ cancelAnimationFrame(b3SplashFrame);b3SplashProgress=1;b3SplashStarted=performance.now();render();
+ b3SplashFrame=requestAnimationFrame(tickB3Splash);
  const started=Date.now();
  try{
   await fetchConfig({strict:true});
   // Start payment image fetch during splash. Slow images never block the storefront.
   void preloadPublishedPaymentImages().catch(error=>console.warn('Payment image prefetch',error?.message||'error'));
-  await Promise.all([preloadInitialCatalogImages(),new Promise(resolve=>setTimeout(resolve,Math.max(0,700-(Date.now()-started))))]);
+  await Promise.all([preloadInitialCatalogImages(),new Promise(resolve=>setTimeout(resolve,Math.max(0,2800-(Date.now()-started))))]);
+  cancelAnimationFrame(b3SplashFrame);updateB3SplashProgress(100);
+  await new Promise(resolve=>setTimeout(resolve,200));
   if(st.stage==='splash')screen(enteredBefore?'app':'login');
  }catch(error){
-  splashLoadError=true;
+  cancelAnimationFrame(b3SplashFrame);splashLoadError=true;
   console.warn('Initial catalog unavailable',error?.message||'error');
   if(st.stage==='splash')render();
  }finally{splashRequestPending=false}
@@ -5454,31 +5978,62 @@ void initializeCatalogAtSplash();
 // Las notificaciones son opcionales y no bloquean Inicio.
 void fetchNotifications();
 // Android computes the deadline from the published minutes and verified
-// acceptance. No additional server request is made when the timer expires.
-let lastLocalExpiryInteractionId='';
-function showLocalPaymentExpiry(entry){
- if(!entry?.interactionId||entry.status!=='ACCEPTED'||entry.paymentConfirmation||
-    !Number.isFinite(Date.parse(entry.paymentExpiresAt||''))||
-    Date.now()<Date.parse(entry.paymentExpiresAt))return;
- if(lastLocalExpiryInteractionId===entry.interactionId)return;
- lastLocalExpiryInteractionId=entry.interactionId;
- st.quote=null;st.store='';st.pay='';
- deliveryAvailability={status:'ERROR',storeName:'',candidateNames:[],
-  message:'El plazo para pagar terminó. No se enviarán comprobantes fuera de plazo.'};
- save();
- closeChatOverlay();
- if(['payment','paymentInstructions','paymentProofPreview','prepaymentReview','availability'].includes(st.stage))
-  screen('availability');
- else render();
+// acceptance. Close the remote communication when the timer expires.
+let firstFormExpiryBusy=false;
+async function processFirstFormExpiry(){
+ const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
+ if(firstFormExpiryBusy||checkoutCancelInFlight||!entry?.interactionId)return;
+ if(!entry.orderAcceptanceExpired&&!(entry.status==='PENDING'&&entry.orderAcceptanceRequired===true&&Number.isFinite(entry.orderAcceptanceDeadline)&&Date.now()>=entry.orderAcceptanceDeadline))return;
+ firstFormExpiryBusy=true;
+ try{
+  if(!entry.orderAcceptanceExpired&&!api.expireOrderAcceptance(entry))return;
+  stopAgentDecisionPoll();finishTerminalOrderCommunication(entry.interactionId);
+  await api.flushCommunicationCloses();
+  if(!api.isCommunicationCloseConfirmed(entry.interactionId)||api.readInteraction()?.interactionId!==entry.interactionId)return;
+  const marker='b3-first-form-expiry-handled:'+entry.interactionId;
+  if(localStorage.getItem(marker))return;
+  if(st.mode!=='delivery'||entry.body?.customer?.mode!=='delivery'){
+   localStorage.setItem(marker,'1');pickupRequestError='La tienda no confirmó tu pedido dentro del tiempo establecido.';if(st.stage==='availability')render();return;
+  }
+  if(deliveryRequestPending||agentDecisionPolling)return;
+  const address=entry.body.customer.address,district=entry.body.customer.district;
+  if(st.profile.address!==address||st.profile.district!==district)return;
+  const expiredStores=[...new Set([...(entry.orderTriedStores||[]),entry.body.storeId])];
+  const run=++deliveryValidationGeneration;
+  deliveryRequestPending=true;
+  try{
+   deliveryAvailability={status:'CHECKING_STORES',storeName:'',candidateNames:[],message:'La sede no respondió a tiempo. Buscando otra sede disponible.'};
+   screen('availability');
+   await requestBackendOrderAvailability({address,district,run,silent:false,expiredStores,acceptancePolicy:{enabled:true,minutes:entry.orderAcceptanceMinutes}});
+   localStorage.setItem(marker,'1');
+  }finally{deliveryRequestPending=false;render();}
+ }catch(error){console.warn('[B3] First FORM expiry recovery pending',error?.message);}
+ finally{firstFormExpiryBusy=false;}
 }
 setInterval(()=>{
  const entry=window.B3OrderAvailability?.readInteraction?.();
- const deadline=Date.parse(entry?.paymentExpiresAt||'');
- if(!Number.isFinite(deadline)||entry?.status!=='ACCEPTED')return;
+ const label=firstFormClock(entry);document.querySelectorAll('[data-first-form-clock]').forEach(n=>{n.textContent=label||'00:00'});
+ void processFirstFormExpiry();
+},1000);
+let lastLocalExpiryInteractionId='';
+function showLocalPaymentExpiry(entry){
+ if(!entry?.interactionId)return;
+ const api=window.B3OrderAvailability;
+ if(entry.paymentConfirmation?.status==='SENT'){
+  if(!api.expirePaymentConfirmation(entry))return;
+  entry=api.readInteraction();
+ }
+ if(entry?.paymentConfirmation?.status!=='EXPIRED'||lastLocalExpiryInteractionId===entry.interactionId)return;
+ lastLocalExpiryInteractionId=entry.interactionId;
+ stopAgentDecisionPoll();if(paymentDecisionTimer!==null)clearTimeout(paymentDecisionTimer);paymentDecisionTimer=null;
+ closeCancelledTerminal(entry,'PAYMENT_EXPIRED');
+ closeChatOverlay();screen('paymentWaiting');
+}
+setInterval(()=>{
+ const entry=window.B3OrderAvailability?.readInteraction?.();
  const label=personalCheckoutCountdown();
  document.querySelectorAll('[data-checkout-remaining]').forEach(node=>{if(node.textContent!==label)node.textContent=label});
- if(Date.now()>=deadline&&!entry.paymentConfirmation)
-  showLocalPaymentExpiry(entry);
+ if(entry?.paymentConfirmation?.status==='EXPIRED'||(entry?.paymentConfirmation?.status==='SENT'&&Number.isFinite(entry.paymentConfirmation.deadline)&&Date.now()>=entry.paymentConfirmation.deadline))showLocalPaymentExpiry(entry);
 },1000);
 document.addEventListener('visibilitychange',()=>{
  if(document.visibilityState!=='visible')return;
