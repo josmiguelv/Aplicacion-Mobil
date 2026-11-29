@@ -7,6 +7,7 @@ import vm from 'node:vm'
 const src=readFileSync(new URL('../app/src/main/assets/order-availability.js',import.meta.url),'utf8')
 const app=readFileSync(new URL('../app/src/main/assets/app.js',import.meta.url),'utf8')
 const java=readFileSync(new URL('../app/src/main/java/com/integrab2g/pollosb3/MainActivity.java',import.meta.url),'utf8')
+const pickupContract=readFileSync(new URL('../app/src/main/assets/pickup-order-contract.js',import.meta.url),'utf8')
 const start=src.indexOf("  const TRAFFIC_KEY='b3-mobile-interaction-traffic-v1'")
 const end=src.indexOf('  function nativeRequestRaw(',start)
 const sharedStart=src.indexOf('  const statusReadsInFlight=new Map();')
@@ -598,4 +599,83 @@ test('pickup availability is rechecked at actual order submission',()=>{
  assert.match(section,/await fetchConfig\(\{strict:true\}\)/)
  assert.match(section,/pickupAvailabilityIssue\(selected,/)
  assert.match(section,/await api\.createInteraction\(entry\)/)
+})
+
+test('pickup Yape/Plin payment FORM accepts only authenticated signed receipt URL',()=>{
+ const globals={window:{}}
+ vm.runInNewContext(pickupContract,globals)
+ const payment=globals.window.B3PickupOrderContract.payment
+ const uuid='98bcd8a7-34e7-4b1b-b2a2-fb5e9dc34362'
+ const signed='https://receipt.example.com/api/v1/mobile/payment-receipts/images/'+uuid+'?s='+'b'.repeat(64)
+ const base={storeName:'Nogales',when:'now',items:[{name:'1/2 pollo + papas',quantity:1,unitPrice:20}],
+  orderCode:'B3-98BCD8A734E7',imageUrl:signed}
+ for(const method of ['yape','plin','card']){
+  const result=payment({...base,method})
+  assert.equal(result.type,'FORM')
+  assert.equal(result.form.title,'PAGO RECOJO - '+({yape:'YAPE',plin:'PLIN',card:'TARJETA'}[method]))
+  assert.equal(result.form.subtitle,'Comprobante adjunto')
+  assert.equal(result.form.imageUrl,signed)
+  assert.deepEqual(Array.from(result.form.fields,x=>x.variable),
+   ['N.º de pedido','Pedido','Subtotal','Tienda de recojo','Modalidad','Total'])
+ }
+ for(const imageUrl of [signed.split('?')[0],signed.replace('b'.repeat(64),'abc'),
+  signed+'&extra=1',signed.replace('?s=','?token='),signed.replace('https:','http:'),
+  signed+'#fragment']){
+  assert.throws(()=>payment({...base,method:'yape',imageUrl}),/URL HTTPS firmada/)
+ }
+})
+
+test('previously uploaded signed receipt prepares second pickup FORM without another image POST',async()=>{
+ const context={window:{}}
+ vm.runInNewContext(pickupContract,context)
+ const id='98bcd8a7-34e7-4b1b-b2a2-fb5e9dc34362'
+ const storeId='3f3b5b1e-bd53-4c79-8f3d-10572c93400a'
+ const signed='https://receipt.example.com/api/v1/mobile/payment-receipts/images/'+
+  '9e28b511-5e20-4a1f-8e4f-16db71e02109'+'?s='+'a'.repeat(64)
+ const entry={interactionId:id,idempotencyKey:'411aae34-6cfa-4e4f-a0b8-124f677d163b',
+  status:'ACCEPTED',agentDecision:'ACCEPTED',
+  paymentExpiresAt:new Date(Date.now()+360000).toISOString(),
+  receiptUpload:{status:'UPLOADED',imageUrl:signed},
+  orderForm:{title:'VALIDACIÓN DE RECOJO',fields:[
+   {variable:'Tienda de recojo',value:'Nogales'},
+   {variable:'Modalidad',value:'Retirar ahora'}]},
+  body:{appId:'com.integrab2g.pollosb3',storeId}}
+ const form=context.window.B3PickupOrderContract.payment({
+  storeName:'Nogales',when:'now',items:[{name:'1/2 pollo + papas',quantity:1,unitPrice:20}],
+  orderCode:'B3-'+id.replace(/-/g,'').slice(0,12).toUpperCase(),method:'yape',imageUrl:signed})
+ const start=src.indexOf('  async function preparePaymentConfirmation(entry,form) {')
+ const end=src.indexOf('  async function sendPaymentConfirmation(entry) {',start)
+ assert.ok(start>=0&&end>start)
+ let reads=0;const traces=[]
+ const ctx={Date,UUID:/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+  traceOrder:stage=>traces.push(stage),readInteraction:()=>entry,
+  nativeRequest:async action=>{
+   assert.equal(action.operation,'INTERACTION_STATUS');reads++;
+   return {status:200,data:{interactionId:id,storeId,messagesAvailable:true,
+    agentMessages:[{id:'af8de549-d602-4114-9271-187d9dbb6d03'}]}}
+  },uuid:()=> '5910f259-5dbf-40de-8821-2c3f08753b92',
+  persistInteraction:()=>{},responseError:()=>Error('Unexpected status')}
+ vm.runInNewContext(src.slice(start,end)+'\nthis.prepare=preparePaymentConfirmation;',ctx)
+ const prepared=await ctx.prepare(entry,form)
+ assert.equal(prepared.status,'PREPARED')
+ assert.equal(prepared.form.form.imageUrl,signed)
+ assert.equal(reads,1)
+ assert.ok(traces.includes('FORM2_PREPARE_VALIDATED'))
+ assert.ok(traces.includes('FORM2_BASELINE_SAVED'))
+ // Retry of the same prepared FORM must not trigger another status GET or
+ // another image upload.
+ const again=await ctx.prepare(entry,form)
+ assert.equal(again.status,'PREPARED')
+ assert.equal(reads,1)
+})
+
+test('receipt preview chooses signed server image after HTTP 201 and gracefully hides broken image',()=>{
+ const screen=app.slice(app.indexOf('function paymentProofPreview(){'),app.indexOf('function isPaymentFormReady(){'))
+ assert.match(screen,/const previewSrc=uploaded\?receipt\.imageUrl:receiptPreviewUrl/)
+ assert.match(screen,/data-b3-receipt-preview="1"/)
+ assert.match(screen,/data-b3-receipt-fallback="1"/)
+ assert.match(screen,/el servidor confirmó que recibió el comprobante/)
+ assert.match(app,/root\.addEventListener\('error',event=>\{/)
+ assert.match(app,/image\.style\.display='none'/)
+ assert.match(app,/notice\.style\.display='block'/)
 })
