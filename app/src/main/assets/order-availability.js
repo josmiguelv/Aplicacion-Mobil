@@ -452,7 +452,7 @@
     const current=readInteraction();
     if(!entry||!current||current.interactionId!==entry.interactionId||
        current.idempotencyKey!==entry.idempotencyKey)return entry;
-    for(const key of ['messageDelivered','messageIdempotencyKey','messageRetryAt',
+    for(const key of ['messageDelivered','orderFormAcknowledgedAt','messageIdempotencyKey','messageRetryAt',
       'message429Attempts','messageDeliveryUncertain','messageDeliveryBlocked','paymentConfirmation','receiptUpload',
       'paymentStartedAt','paymentExpiresAt','paymentDurationMinutes','paymentClockSource','personalPushRegistered']){
       if(Object.prototype.hasOwnProperty.call(current,key))entry[key]=current[key];
@@ -753,6 +753,8 @@
     }
     traceOrder('FORM_ACK_VERIFIED');
     entry.messageDelivered=true;
+    // Record the real FORM acknowledgement once, not the CREATE or agent reply.
+    if(!Number.isFinite(entry.orderFormAcknowledgedAt))entry.orderFormAcknowledgedAt=Date.now();
     delete entry.messageRetryAt;
     delete entry.message429Attempts;
     persistInteraction(entry);
@@ -1192,6 +1194,8 @@
     traceOrder('FORM2_DELIVERED_ACK',Date.now()-formSendAt);
     confirmation.status='SENT';
     confirmation.messageId=response.data.messageId;
+    // The second FORM has its own independent acknowledgement timestamp.
+    if(!Number.isFinite(confirmation.acknowledgedAt))confirmation.acknowledgedAt=Date.now();
     persistInteraction(entry);
     traceOrder('FORM2_ACK_SAVED',Date.now()-dispatchAt);
     return confirmation;
