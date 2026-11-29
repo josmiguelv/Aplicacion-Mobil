@@ -1153,3 +1153,14 @@ html,body,#app{min-width:0;width:100%;overflow-x:clip}
 .b3-receipt-picker:focus-within .b3-receipt-select{outline:2px solid #c20019;outline-offset:2px}
 .b3-receipt-picker:has(.b3-receipt-input:disabled) .b3-receipt-select{opacity:.6;cursor:wait}
 .b3-receipt-selection{font-size:13px;color:#5d5050;background:#f8f7f7;border-radius:12px;padding:12px 13px;margin:10px 0;overflow-wrap:anywhere;line-height:1.45}
+
+/* Real advisor reply indicator for the persistent order chat button. */
+.persistent-chat .b3-chat-unread-count{
+ position:absolute;right:-7px;top:-8px;min-width:21px;height:21px;
+ padding:0 4px;display:flex;justify-content:center;align-items:center;
+ border-radius:99px;border:2px solid #fff;background:#ffb900;
+ color:#33200a;font-size:11px;font-weight:900;line-height:1;
+ box-shadow:0 1px 5px #34210050;pointer-events:none;
+ font-variant-numeric:tabular-nums;
+}
+.b3-chat-line.b3-chat-budget-wait{border-style:dashed;opacity:.78}
