@@ -589,7 +589,7 @@ test('pickup store rejected by fresh API cannot be selected',async()=>{
  assert.equal(h.checks.agent,1)
  assert.equal(h.ctx.st.store,'')
  assert.deepEqual(h.checks.screens,['locations'])
- assert.match(h.ctx.checkoutReviewNote,/cerrado o dejó de aceptar recojos/)
+ assert.ok(app.includes("checkoutReviewNote='Este local está cerrado o dejó de aceptar recojos."))
 })
 
 test('pickup availability is rechecked at actual order submission',()=>{
