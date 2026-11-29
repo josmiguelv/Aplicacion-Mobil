@@ -244,7 +244,8 @@ let publishedPaymentWaitMinutes=10;
 let publishedReminderCount=2;
 let receiptPreviewUrl='';
 let receiptFileSelected=false;
-let paymentFormBusy=false,paymentFormError='',paymentDecisionBusy=false,paymentDecisionTimer=null;
+let receiptSelectedName='';
+let paymentFormBusy=false,paymentFormError='',paymentFormPhase='',paymentDecisionBusy=false,paymentDecisionTimer=null;
 let splashLoadError=false;
 let splashRequestPending=false;
 let publishedPromotions=[];
@@ -3595,15 +3596,23 @@ function paymentProofPreview(){
  if(!isPaymentFormReady())return '<div class="page"><div class="notice">Solicitud no disponible.</div></div>';
  if(st.pay==='cash'){return '<div class="page">'+heading('Pago al recibir','payment')+personalCheckoutTimeHtml()+'<div class="summary-card"><p>Productos <b>'+cash(subtotal())+'</b></p>'+(st.mode==='pickup'?'<p>Recojo en tienda · Sin delivery</p>':'<p>Delivery <b>'+cash(st.quote.deliveryFeePen)+'</b></p>')+'<p class="grand">Total <strong>'+cash(orderTotal())+'</strong></p></div><label>¿Con cuánto vas a pagar?<input id="b3-cash-amount" type="number" min="'+orderTotal()+'" step="0.01" value="'+esc(st.cash||'')+'"></label><button class="outline full" data-cash-exact="1">Tengo el monto exacto</button><p>Vuelto: <b id="b3-cash-change">'+cash(Math.max(0,Number(st.cash||0)-orderTotal()))+'</b></p>'+(paymentFormError?'<div class="notice">'+esc(paymentFormError)+'</div>':'')+'<button class="primary full" data-payment-confirm="1" '+(paymentFormBusy?'disabled':'')+'>Confirmar pedido</button></div>';}
  const form=st.mode==='pickup'?{form:{title:'PAGO RECOJO - '+({yape:'YAPE',plin:'PLIN',card:'TARJETA'}[st.pay]||''),fields:[{variable:'Pedido',value:st.cart.map(x=>product(x.id)?.name+' ×'+x.qty).join(', ')},{variable:'Tienda de recojo',value:shops.find(x=>x.id===st.store)?.name||''},{variable:'Total',value:cash(orderTotal())}]}}:paymentConfirmationForm(),confirmation=window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation;
+ const receipt=window.B3OrderAvailability?.readInteraction?.()?.receiptUpload;
+ const uploaded=receipt?.status==='UPLOADED'&&typeof receipt?.imageUrl==='string';
+ const receiptLabel=uploaded?'Comprobante recibido por el servidor':
+   receiptFileSelected&&receiptPreviewUrl?'Imagen seleccionada: '+(receiptSelectedName||'comprobante')+'. Aún no enviada.':
+   'No has seleccionado ningún comprobante.';
+ const busyLabel=paymentFormPhase==='upload'?'Subiendo comprobante…':
+   paymentFormPhase==='prepare'?'Preparando formulario…':'Enviando formulario…';
  return '<div class="page">'+heading('Confirmar pago','paymentInstructions')+personalCheckoutTimeHtml()+
- '<p class="sub">Adjunta el comprobante. Se enviará como imagen dentro del mismo FORM de pago.</p>'+ 
- '<label>Comprobante JPG/PNG (máximo 4 MB)<input type="file" id="b3-payment-proof" accept="image/jpeg,image/png"></label>'+ 
- (receiptPreviewUrl?'<img src="'+esc(receiptPreviewUrl)+'" alt="Comprobante seleccionado" style="display:block;max-height:300px;max-width:100%;margin:12px auto;object-fit:contain">':'')+
+ '<p class="sub">Adjunta el comprobante JPG/PNG (máximo 4 MB). La sede lo validará después de recibirlo.</p>'+
+ (!uploaded?'<div class="b3-receipt-picker"><label for="b3-payment-proof" class="b3-receipt-select">Seleccionar imagen del comprobante</label><input type="file" id="b3-payment-proof" class="b3-receipt-input" accept="image/jpeg,image/png" '+(paymentFormBusy?'disabled':'')+'></div>':'')+
+ '<div class="b3-receipt-selection" role="status" aria-live="polite">'+esc(receiptLabel)+'</div>'+
+ (receiptPreviewUrl?'<img src="'+esc(receiptPreviewUrl)+'" alt="Vista previa de la imagen seleccionada, no confirmada por la sede" style="display:block;max-height:300px;max-width:100%;margin:12px auto;object-fit:contain">':'')+
  '<div class="summary-card"><h2>'+esc(form.form.title)+'</h2>'+
  form.form.fields.map(f=>'<p>'+esc(f.variable)+': <b>'+esc(f.value)+'</b></p>').join('')+'</div>'+
  (paymentFormError?'<div class="notice" role="alert">'+esc(paymentFormError)+'</div>':'')+
  '<button class="primary full" data-payment-confirm="1" '+(paymentFormBusy||(confirmation&&confirmation.status!=='PREPARED')||(!receiptFileSelected&&!(window.B3OrderAvailability?.readInteraction?.()?.receiptUpload?.status==='UPLOADED'&&window.B3OrderAvailability?.readInteraction?.()?.receiptUpload?.imageUrl))?'disabled':'')+'>'+
- (paymentFormBusy?'Enviando...':confirmation?.status==='PREPARED'?'Reintentar envío del comprobante':confirmation?'Solicitud de pago iniciada':'Confirmar pago')+'</button>'+
+ (paymentFormBusy?busyLabel:confirmation?.status==='PREPARED'?'Reintentar confirmación':confirmation?'Solicitud de pago iniciada':'Confirmar pago')+'</button>'+
  '<p class="smallprint">Enviar el formulario no significa que el pago haya sido aceptado.</p></div>';
 }
 function isPaymentFormReady(){
@@ -3820,7 +3829,7 @@ async function submitPaymentForm(){
   b3FlowTrace('FORM2_NOT_READY');
   return toast('La solicitud no permite confirmar el pago.');
  }
- paymentFormBusy=true;paymentFormError='';render();
+ paymentFormBusy=true;paymentFormError='';paymentFormPhase=st.pay==='cash'?'prepare':'upload';render();
  b3FlowTrace('FORM2_CLICK_TO_BUSY_RENDER',performance.now()-flowAt);
  try{
   if(st.pay==='cash'){
@@ -3836,6 +3845,7 @@ async function submitPaymentForm(){
    b3FlowTrace('FORM2_RECEIPT_UPLOAD_START');
    const uploaded=await api.uploadPaymentReceipt(entry);
    b3FlowTrace('FORM2_RECEIPT_UPLOAD_DONE',performance.now()-receiptAt);
+   paymentFormPhase='prepare';render();
    if(typeof uploaded.imageUrl!=='string'||!/^https:\/\/[^\s<>"']+\/api\/v1\/mobile\/payment-receipts\/images\/[0-9a-f-]{36}\?s=[0-9a-f]{64}$/i.test(uploaded.imageUrl))
     throw Error('El Administrador no devolvió una URL HTTPS válida del comprobante.');
    const prepareAt=performance.now();
@@ -3843,6 +3853,7 @@ async function submitPaymentForm(){
    await api.preparePaymentConfirmation(api.readInteraction(),st.mode==='pickup'?pickupPaymentForm(uploaded.imageUrl):paymentConfirmationForm(uploaded.imageUrl));
    b3FlowTrace('FORM2_PREPARE_DONE',performance.now()-prepareAt);
   }
+  paymentFormPhase='form';
   const screenAt=performance.now();
   screen('paymentWaiting');
   b3FlowTrace('FORM2_WAIT_SCREEN_RENDERED',performance.now()-screenAt);
@@ -3867,7 +3878,7 @@ async function submitPaymentForm(){
   else if(confirmation&&st.stage!=='paymentWaiting')screen('paymentWaiting');
   else render();
  }finally{
-  paymentFormBusy=false;
+  paymentFormBusy=false;paymentFormPhase='';
   if(['paymentProofPreview','paymentWaiting'].includes(st.stage))render();
  }
 }
@@ -5314,7 +5325,7 @@ if(b.hasAttribute('data-phone-next')){
  checkoutPending=false;
  void submitPickupRequest();return}
 if(b.hasAttribute('data-payment-start')){if(st.mode==='pickup'&&!pickupPaymentReady())return toast('Primero espera la aceptación del recojo.');if(!paymentOptions().some(x=>x[0]===st.pay))return toast('Elige un método habilitado');if(st.pay==='cash'){st.cash='';paymentFormError='';screen('paymentProofPreview');return}if(!paymentImageUrl(st.pay))return toast('No hay imagen de pago configurada');screen('paymentInstructions');return}
-if(b.hasAttribute('data-payment-done')){if(isPaymentFormReady()){paymentFormError='';receiptFileSelected=false;if(receiptPreviewUrl)URL.revokeObjectURL(receiptPreviewUrl);receiptPreviewUrl='';screen('paymentProofPreview')}return}
+if(b.hasAttribute('data-payment-done')){if(isPaymentFormReady()){paymentFormError='';receiptFileSelected=false;receiptSelectedName='';if(receiptPreviewUrl)URL.revokeObjectURL(receiptPreviewUrl);receiptPreviewUrl='';screen('paymentProofPreview')}return}
 if(b.hasAttribute('data-cash-exact')){st.cash=orderTotal().toFixed(2);save();render();return}
 if(b.hasAttribute('data-payment-confirm')){if(st.pay==='cash'){const raw=v('b3-cash-amount');if(!/^\d+(?:\.\d{1,2})?$/.test(raw)||Number(raw)<orderTotal())return toast('Ingresa un monto válido igual o mayor al total');st.cash=raw;save();}void submitPaymentForm();return}
 if(b.hasAttribute('data-payment-save-image')){const url=paymentImageUrl(st.pay);if(url&&window.AndroidBridge?.downloadPaymentImage)window.AndroidBridge.downloadPaymentImage(url);else toast('La descarga de imágenes requiere una actualización de Android');return}
@@ -5369,7 +5380,20 @@ if(b.hasAttribute('data-clear')){
 root.addEventListener('change',e=>{
  if(e.target?.id==='b3-reservation-at'){st.reservationAt=e.target.value;if(reservationQuoteController){reservationQuoteController.abort();reservationQuoteController=null}reservationQuote=null;pickupReservationQuotes=[];reservationQuoteBusy=false;reservationQuoteError='';if(st.mode==='delivery'){st.store='';st.pay=''}++reservationQuoteGeneration;save();render();if(st.mode==='delivery')scheduleReservationQuoteCheck();return}
  if(e.target?.id==='b3-reservation-cash-amount'){st.reservationCashAmount=e.target.value;save();render();return}
- if(e.target?.id!=='b3-payment-proof')return;const file=e.target.files?.[0];if(receiptPreviewUrl)URL.revokeObjectURL(receiptPreviewUrl);receiptPreviewUrl='';receiptFileSelected=false;if(!file)return;if(!['image/jpeg','image/png'].includes(file.type)||file.size>4*1024*1024||file.size===0){toast('Elige una imagen JPG o PNG de hasta 4 MB');render();return}receiptFileSelected=true;receiptPreviewUrl=URL.createObjectURL(file);render()});
+ if(e.target?.id!=='b3-payment-proof')return;
+ const file=e.target.files?.[0];
+ if(receiptPreviewUrl)URL.revokeObjectURL(receiptPreviewUrl);
+ receiptPreviewUrl='';receiptFileSelected=false;receiptSelectedName='';paymentFormError='';
+ if(!file){render();return}
+ if(!['image/jpeg','image/png'].includes(file.type)||file.size>4*1024*1024||file.size===0){
+  toast('Elige una imagen JPG o PNG de hasta 4 MB');render();return;
+ }
+ receiptFileSelected=true;receiptSelectedName=String(file.name||'').slice(0,80);
+ receiptPreviewUrl=URL.createObjectURL(file);
+ // The native file input is recreated on rendering; the explicit filename
+ // above remains visible and avoids the misleading "Sin archivo seleccionado".
+ render();
+});
 document.addEventListener('keydown',e=>{
  if(e.key!=='Escape')return;
  if(b3ConfirmDismiss){e.preventDefault();b3ConfirmDismiss();return}
