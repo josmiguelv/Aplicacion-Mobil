@@ -350,7 +350,7 @@ test('chat sends have commercial priority and no redundant GET before POST',asyn
  assert.ok(!app.includes('async function verifyChatStillOpen('))
  assert.ok(!area.includes('verifyChatStillOpen('))
  assert.ok(area.includes('sendCustomerChatText(latest,text,key)'))
- assert.ok(area.includes('b3ChatSending.set(id,{text,at:Date.now()})'))
+ assert.ok(area.includes('b3ChatSending.set(id,{id:key,text,at:sentAt})'))
  assert.ok(area.includes('b3ChatSending.delete(id)'))
  assert.ok(area.includes("b3FlowTrace('CHAT_SEND_ACK'"))
  const h=harness()
@@ -394,7 +394,7 @@ test('new advisor replies append below customer bubbles despite clock offset',()
  vm.runInNewContext(
   "const B3_CHAT_ORDER_KEY='b3-visible-chat-sequence-v1';"+
   "const b3ChatVisibleSequences=new Map();"+code+
-  "\\nthis.stable=stableChatTimeline;",context)
+  String.fromCharCode(10)+"this.stable=stableChatTimeline;",context)
  const make=(key,time,index,kind='customer')=>({key,time,index,kind,order:60,text:key})
  const user=make('chat:customer-one',100000,0)
  const initial=context.stable('order-b3',[user])
@@ -414,7 +414,7 @@ test('new advisor replies append below customer bubbles despite clock offset',()
  vm.runInNewContext(
   "const B3_CHAT_ORDER_KEY='b3-visible-chat-sequence-v1';"+
   "const b3ChatVisibleSequences=new Map();"+code+
-  "\\nthis.stable=stableChatTimeline;",restarted)
+  String.fromCharCode(10)+"this.stable=stableChatTimeline;",restarted)
  assert.deepEqual(Array.from(restarted.stable('order-b3',[third,second,user,advisor]),x=>x.key),
   ['chat:customer-one','chat:advisor-one','chat:customer-two','chat:advisor-two'])
 })
@@ -427,7 +427,7 @@ test('pending customer chat bubble remains at same position after HTTP ACK',()=>
  vm.runInNewContext(
   "const B3_CHAT_ORDER_KEY='b3-visible-chat-sequence-v1';"+
   "const b3ChatVisibleSequences=new Map();"+app.slice(start,end)+
-  "\\nthis.stable=stableChatTimeline;",context)
+  String.fromCharCode(10)+"this.stable=stableChatTimeline;",context)
  const earlier={key:'chat:old',time:50,index:0,order:50,kind:'advisor'}
  const pending={key:'chat:sent-uuid',time:200,index:1,order:65,kind:'sending'}
  assert.equal(context.stable('order-a',[earlier,pending]).at(-1).kind,'sending')
