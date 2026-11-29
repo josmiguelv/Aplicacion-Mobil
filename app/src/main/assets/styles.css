@@ -1133,3 +1133,15 @@ html,body,#app{min-width:0;width:100%;overflow-x:clip}
 /* Chat delivery acknowledgement is separate from optimistic pending text. */
 .b3-chat-line.b3-chat-pending{opacity:.68;border:1px dashed #d9a2a6}
 .b3-chat-line.b3-chat-pending .b3-chat-author{color:#9f2434}
+
+/* B3 chronological chat: recent bubbles stay above the fixed composer.
+   Own messages on the right, advisor on the left, as in normal messaging apps. */
+.b3-chat-history > :first-child{margin-top:auto}
+.b3-chat-history .b3-chat-line.customer{
+ align-self:flex-end;margin-left:0;margin-right:0;
+ background:#fff1f3;border-color:#f3d7da;border-radius:17px 17px 5px 17px
+}
+.b3-chat-history .b3-chat-line.advisor{
+ align-self:flex-start;margin-left:0;margin-right:0;
+ background:#f3f2f2;border-color:#efeaeb;border-radius:17px 17px 17px 5px
+}
