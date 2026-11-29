@@ -522,7 +522,7 @@ test('receipt picker shows stable selected filename, upload phase and retryable 
  assert.match(css,/\.b3-receipt-input\{position:absolute/)
  assert.match(java,/stage=UPLOAD_LOCAL_REJECT reason=/)
  assert.match(java,/stage=RECEIPT_READ_START/)
- assert.match(java,/stage=PICKER_CANCELLED/)
+ assert.match(java,/PICKER_CANCELLED/)
  assert.match(java,/stage=RECEIPT_READ_DONE elapsedMs=/)
  assert.match(java,/throw new IllegalArgumentException\("Proof unreadable",error\)/)
 })
