@@ -545,7 +545,18 @@
         returnedType==='FORM'?'FORM':returnedType==='TEXT'?'TEXT':'OTHER',outcome);
     }catch(_){/* Diagnostics cannot interrupt checkout. */}
   }
-  function prepareInteraction({appId,storeId,catalogRevision,items,address,district,customer,orderForm}) {
+  function hasOrderApproval(entry){
+    return entry?.status==='ACCEPTED'&&(entry.agentDecision==='ACCEPTED'||
+      (entry.orderApprovalSource==='PUBLISHED_POLICY'&&entry.orderAcceptanceRequired===false&&entry.messageDelivered===true));
+  }
+  function applyOrderAcceptancePolicy(entry){
+    const latest=readInteraction();
+    if(!latest||latest.interactionId!==entry?.interactionId||latest.idempotencyKey!==entry.idempotencyKey)return null;
+    if(latest.orderAcceptanceRequired!==false||latest.messageDelivered!==true||latest.status!=='PENDING'||latest.agentDecision==='REJECTED')return latest;
+    latest.status='ACCEPTED';latest.orderApprovalSource='PUBLISHED_POLICY';
+    return persistInteraction(latest);
+  }
+  function prepareInteraction({appId,storeId,catalogRevision,items,address,district,customer,orderForm,orderAcceptanceRequired=true}) {
     if(typeof appId!=='string'||!UUID.test(storeId)||
       !Number.isSafeInteger(catalogRevision)||catalogRevision<1||
       !Array.isArray(items)||items.length<1||items.length>50||
@@ -614,7 +625,7 @@
     return persistInteraction({fingerprint,body,
       ...(formSnapshot?{orderForm:formSnapshot}:{}),
       idempotencyKey:creationKey,messageIdempotencyKey:formKey,
-      interactionId:null,status:'PREPARED',createdAt:now,
+      interactionId:null,status:'PREPARED',createdAt:now,orderAcceptanceRequired:orderAcceptanceRequired!==false,
       activity:[{type:'prepared',at:now}]});
   }
   async function createInteraction(entry) {
@@ -900,6 +911,7 @@
       else entry.status='PENDING';
     }
     if(decision){entry.agentDecision=decision;entry.agentMessageId=agentMessageId;}
+    if(entry.status==='PENDING'&&entry.orderApprovalSource==='PUBLISHED_POLICY'&&entry.orderAcceptanceRequired===false&&entry.messageDelivered===true)entry.status='ACCEPTED';
     persistInteraction(entry);
     if(entry.status==='EXPIRED')recordActivity(entry,'expired');
     else if(entry.status==='CANCELLED')recordActivity(entry,'cancelled');
@@ -912,14 +924,14 @@
   // outbound acceptance message, never a fresh timestamp on every render/retry.
   // This is a local client deadline, not a server-authoritative expiry.
   function startLocalPaymentWindow(entry,minutes){
-    if(!entry||entry.status!=='ACCEPTED'||entry.agentDecision!=='ACCEPTED'||
-       !UUID.test(entry.interactionId)||!UUID.test(entry.agentMessageId)||
+    if(!hasOrderApproval(entry)||
+       !UUID.test(entry.interactionId)||(entry.orderApprovalSource!=='PUBLISHED_POLICY'&&!UUID.test(entry.agentMessageId))||
        !Number.isInteger(minutes)||minutes<5||minutes>30)
       throw Error('No hay aceptación verificada o plazo configurado válido.');
     const latest=readInteraction();
     if(!latest||latest.interactionId!==entry.interactionId||
        latest.idempotencyKey!==entry.idempotencyKey||
-       latest.status!=='ACCEPTED'||latest.agentDecision!=='ACCEPTED'||
+       !hasOrderApproval(latest)||
        latest.agentMessageId!==entry.agentMessageId)
       throw Error('La confirmación del asesor cambió; revisa la solicitud.');
     const oldDeadline=Date.parse(latest.paymentExpiresAt||'');
@@ -975,7 +987,7 @@
        {operationalConversationStatus:data.operationalConversationStatus}:{})}};
   }
   async function uploadPaymentReceipt(entry) {
-    if(!entry||entry.status!=='ACCEPTED'||entry.agentDecision!=='ACCEPTED'||
+    if(!hasOrderApproval(entry)||
        !UUID.test(entry.interactionId)||!entry.paymentExpiresAt||
        Date.parse(entry.paymentExpiresAt)<=Date.now())
       throw Error('Este pedido ya no tiene un plazo activo para enviar comprobantes.');
@@ -1073,7 +1085,7 @@
   async function preparePaymentConfirmation(entry,form) {
     const preparingAt=Date.now();
     traceOrder('FORM2_PREPARE_VALIDATE_START');
-    if(!entry||entry.status!=='ACCEPTED'||entry.agentDecision!=='ACCEPTED'||
+    if(!hasOrderApproval(entry)||
        !UUID.test(entry.interactionId)||!entry.paymentExpiresAt)
       throw Error('La sede debe aprobar el pedido y habilitar el plazo de pago.');
     if(Date.parse(entry.paymentExpiresAt)<=Date.now())
@@ -1461,7 +1473,7 @@
       live:readOrderInteraction(entry.interactionId);
     if(!latest||latest.idempotencyKey!==entry.idempotencyKey||
        latest.body?.storeId!==entry.body?.storeId||
-       latest.agentDecision!=='ACCEPTED'||latest.status!=='ACCEPTED'||
+       !hasOrderApproval(latest)||
        ['CLOSED','RESOLVED'].includes(latest.operationalConversationStatus)||
        isCommunicationCloseConfirmed(entry.interactionId))
       throw Error('El chat solo permite enviar mensajes después de la aceptación y mientras la conversación esté abierta.');
@@ -1542,7 +1554,7 @@
   }
   root.b3OrderAvailabilityNativeResponse = onNativeReply;
   root.B3OrderAvailability = Object.freeze({prepare,execute,clear,read,checkConnection,
-    checkAgentAvailability,quoteDelivery,prepareInteraction,createInteraction,sendInteractionMessage,readInteraction,readOrderInteraction,archiveConfirmedInteraction,
+    hasOrderApproval,applyOrderAcceptancePolicy,checkAgentAvailability,quoteDelivery,prepareInteraction,createInteraction,sendInteractionMessage,readInteraction,readOrderInteraction,archiveConfirmedInteraction,
     pollInteraction,newChatMessageKey:uuid,sendCustomerChatText,cancelInteraction,closeCommunication,queueCommunicationClose,flushCommunicationCloses,isCommunicationCloseConfirmed,requestCancelWhenRecovered,registerPersonalDevice,setChatPriorityActive,startLocalPaymentWindow,beginPaymentWait,readPaymentWait,
     submitOrderSurvey,readTrackingMessages,uploadPaymentReceipt,preparePaymentConfirmation,sendPaymentConfirmation,pollPaymentConfirmation,
     rejectedStores,markRejectedStore,dismissRejectedInteraction,eraseLocalIdentity});
