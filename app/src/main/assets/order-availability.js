@@ -148,7 +148,8 @@
     // six-status reservation. GET responses are authorized by the server,
     // and the server applies its own GET 60/min IP limiter.
     if(action.operation==='INTERACTION_STATUS')
-      return interactiveChatOpen?(action.background===true?3:(action.wsWake===true?8:6)):
+      return action.chatNotification===true?(action.background===true?4:8):
+        interactiveChatOpen?(action.background===true?3:(action.wsWake===true?8:6)):
         (action.background===true?4:(action.wsWake===true?36:30));
     if(action.background===true)return interactiveChatOpen?3:7;
     if(CRITICAL_TRAFFIC_OPS.has(action.operation))return 10;
@@ -799,7 +800,7 @@
   // while looking for the same acceptance. Share only concurrent, authenticated
   // reads of the exact interaction; later requests still fetch fresh state.
   const statusReadsInFlight=new Map();
-  function sharedInteractionStatus(entry,{wsWake=false,background=false}={}){
+  function sharedInteractionStatus(entry,{wsWake=false,background=false,chatNotification=false}={}){
     const identity=entry.interactionId+':'+entry.idempotencyKey;
     const pending=statusReadsInFlight.get(identity);
     if(pending){
@@ -815,12 +816,15 @@
         pending.action.wsWake=true;
         traceOrder('STATUS_PRIORITY_PROMOTED');
       }
+      if(chatNotification&&pending.action.chatNotification!==true)
+        pending.action.chatNotification=true;
       return pending.promise;
     }
     const action={operation:'INTERACTION_STATUS',
       interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
       appId:entry.body.appId,storeId:entry.body.storeId,...(wsWake?{wsWake:true}:{}),
-      ...(background?{background:true}:{})};
+      ...(background?{background:true}:{}),
+      ...(chatNotification?{chatNotification:true}:{})};
     const task=nativeRequest(action);
     const shared=task.finally(()=>{
       if(statusReadsInFlight.get(identity)?.promise===shared)statusReadsInFlight.delete(identity);
@@ -944,10 +948,10 @@
   }
   // Read-only verified OUTBOUND conversation messages for delivery follow-up.
   // This does not reinterpret the first order approval or mutate the payment.
-  async function readTrackingMessages(entry,{background=false,wsWake=false}={}){
+  async function readTrackingMessages(entry,{background=false,wsWake=false,chatNotification=false}={}){
     if(!entry||!UUID.test(entry.interactionId)||!UUID.test(entry.idempotencyKey))
       throw Error('No existe una interacción para seguir el pedido.');
-    const response=await sharedInteractionStatus(entry,{background,wsWake});
+    const response=await sharedInteractionStatus(entry,{background,wsWake,chatNotification});
     if(Number(response.status)!==200)
       throw responseError(response,'No se pudo actualizar el seguimiento del pedido');
     const data=response.data||{};
