@@ -3534,7 +3534,7 @@ function availability(){
    <section class="b3-single-wait-main" aria-live="polite">
     <span class="b3-single-wait-label">POLLOS B3 · DELIVERY</span>
     <div class="b3-checkout-orbit" aria-hidden="true">
-     <div class="b3-checkout-orbit-core">${ic('store',31)}</div>
+     <div class="b3-checkout-orbit-core">${brandedWaitIcon('store')}</div>
      <i class="b3-orbit-particle first"></i><i class="b3-orbit-particle second"></i>
     </div>
     <h2>${esc(title)}</h2>
@@ -3587,7 +3587,7 @@ function availability(){
     ${names.length>1?'<small>Si esta sede rechaza la solicitud, no se enviará automáticamente a otra.</small>':''}
    </div>`:''}
   ${failed?`<div class="notice" role="alert">${esc(deliveryAvailability.message)}</div>`:''}
-  ${waiting?`<div class="b3-checkout-motion" role="status" aria-label="Solicitud activa en validación"><div class="b3-checkout-orbit"><div class="b3-checkout-orbit-core">${ic('store',31)}</div><i class="b3-orbit-particle first"></i><i class="b3-orbit-particle second"></i></div><strong>Conectados con la sede</strong><span>La solicitud sigue activa. Puedes continuar usando la aplicación mientras la sede responde.</span><div class="b3-checkout-motion-steps"><b>Enviada</b><b>En validación</b><b>Respuesta</b></div></div>`:''}
+  ${waiting?`<div class="b3-checkout-motion" role="status" aria-label="Solicitud activa en validación"><div class="b3-checkout-orbit"><div class="b3-checkout-orbit-core">${brandedWaitIcon('store')}</div><i class="b3-orbit-particle first"></i><i class="b3-orbit-particle second"></i></div><strong>Conectados con la sede</strong><span>La solicitud sigue activa. Puedes continuar usando la aplicación mientras la sede responde.</span><div class="b3-checkout-motion-steps"><b>Enviada</b><b>En validación</b><b>Respuesta</b></div></div>`:''}
   ${ready?`<div class="b3-availability-selected">${ic('store',22)}<span><strong>${esc(st.quote.storeName||'Sede disponible')}</strong><small>${st.quote.serverValidated?'Sede y tarifa verificadas por el servidor': 'Delivery referencial · '+Number(st.quote.straightDistanceKm).toFixed(2)+' km en línea recta'}</small></span></div>
    <button class="primary full" data-availability-continue="1">Continuar con mi pedido ${ic('chev',18)}</button>`:''}
   ${!deliveryRequestPending&&['UNAVAILABLE','REJECTED'].includes(status)?
@@ -3743,6 +3743,9 @@ function isPaymentFormReady(){
   deliveryQuoteValid()&&paymentOptions().some(x=>x[0]===st.pay)&&
   ['yape','plin','card','cash'].includes(st.pay);
 }
+function brandedWaitIcon(kind='store'){
+ return '<span style="position:relative;display:grid;place-items:center;width:100%;height:100%;border-radius:50%;background:radial-gradient(circle,#fff 45%,#fff1d3 100%);box-shadow:0 0 18px #ffba2340"><img src="images/pollosb3-header-logo.png" alt="" style="width:76%;height:76%;object-fit:contain"><span style="position:absolute;right:-5px;bottom:-3px;display:grid;place-items:center;width:27px;height:27px;border-radius:50%;background:#c8461b;color:white;box-shadow:0 3px 9px #c8461b44">'+ic(kind,15)+'</span></span>';
+}
 function paymentWaiting(){
  const c=window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation;
  if(c?.status==='EXPIRED')return '<div class="page b3-payment-status-page">'+heading('Confirmación de pago','app')+'<div class="notice" role="status"><h2>No pudimos confirmar tu pago a tiempo</h2><p>Conservamos tu solicitud y el comprobante enviado. Si realizaste una transferencia, comunícate con la sede antes de pagar nuevamente.</p></div><button class="primary full" data-tab="inicio">Volver al inicio</button></div>';
@@ -3753,7 +3756,7 @@ function paymentWaiting(){
  const formSent=c?.status==='SENT';
  return '<div class="page b3-payment-status-page">'+heading(cashOrder?'Confirmación del pedido':'Confirmación de pago','app')+
   '<div class="b3-payment-status-main" role="status" aria-live="polite">'+
-  '<div class="b3-payment-status-anim" aria-hidden="true"><div class="b3-payment-status-ring"></div><div class="b3-payment-status-center">'+ic(cashOrder?'store':'card',34)+'</div><span class="b3-payment-status-orbit"></span></div>'+
+  '<div class="b3-payment-status-anim" aria-hidden="true"><div class="b3-payment-status-ring"></div><div class="b3-payment-status-center">'+brandedWaitIcon(cashOrder?'store':'card')+'</div><span class="b3-payment-status-orbit"></span></div>'+
   '<div class="b3-payment-status-eyebrow">POLLOS B3 · VALIDACIÓN</div>'+
   '<h2>'+(formSending?'Estamos enviando tu formulario a la sede':cashOrder?'Estamos confirmando tu pedido':'Estamos verificando tu pago')+'</h2>'+
   '<p>'+(formSending?'Estamos transmitiendo tu solicitud. Todavía no tenemos confirmación de entrega del formulario.':
@@ -4150,7 +4153,7 @@ function pickupAgentWaitView(entry,{preparing=false}={}){
  <section class="b3-single-wait-main" aria-live="polite" role="status">
   <span class="b3-single-wait-label">POLLOS B3 · PIDE Y RETIRA</span>
   <div class="b3-checkout-orbit" aria-hidden="true">
-   <div class="b3-checkout-orbit-core">${ic('store',31)}</div>
+   <div class="b3-checkout-orbit-core">${brandedWaitIcon('store')}</div>
    <i class="b3-orbit-particle first"></i><i class="b3-orbit-particle second"></i>
   </div>
   <h2>${esc(title)}</h2><p class="b3-single-wait-detail">${esc(detail)}</p>
