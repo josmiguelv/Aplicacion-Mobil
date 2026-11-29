@@ -13,6 +13,18 @@ const end=src.indexOf('  function nativeRequestRaw(',start)
 const sharedStart=src.indexOf('  const statusReadsInFlight=new Map();')
 const sharedEnd=src.indexOf('  async function pollInteraction(',sharedStart)
 assert.ok(start>=0&&end>start&&sharedStart>=0&&sharedEnd>sharedStart)
+// Evaluate the real commercial guard in each isolated VM, not a permissive stub.
+const guardSource=['hasOrderApproval','paymentCheckoutAllowed'].map(name=>{
+ const start=src.indexOf('  function '+name+'(');
+ const end=src.indexOf('\n  }',start)+4;
+ assert.ok(start>=0&&end>start);
+ return src.slice(start,end);
+}).join('\n')
+function installPaymentGuard(ctx){
+ // Simulate an open communication unless a test explicitly closes it.
+ ctx.isCommunicationCloseConfirmed=()=>false;
+ vm.runInNewContext(guardSource,ctx);
+}
 const block=src.slice(start,end)
 const sharedCode=src.slice(sharedStart,sharedEnd)
 
@@ -460,7 +472,7 @@ function receiptUploadHarness(responder){
  const id='8bc7671e-6106-44af-96f2-a4dd6efb1f55'
  const receiptId='df388c34-53b4-4554-9aac-4f4149839970'
  const entry={interactionId:id,idempotencyKey:receiptId,status:'ACCEPTED',agentDecision:'ACCEPTED',
-  paymentExpiresAt:new Date(Date.now()+180000).toISOString(),
+  paymentCheckoutReady:true,paymentExpiresAt:new Date(Date.now()+180000).toISOString(),
   body:{appId:'com.integrab2g.pollosb3',storeId:'de1da37d-a9b3-4ed5-9220-34dc20c97d5b'}}
  const trace=[]
  const ctx={URL,Date,UUID:/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
@@ -470,6 +482,7 @@ function receiptUploadHarness(responder){
    const error=Error(context+' (HTTP '+(Number(r?.status)||'sin respuesta')+')')
    error.httpStatus=Number(r?.status)||0;return error
   }}
+ installPaymentGuard(ctx)
  vm.runInNewContext(src.slice(begin,end)+'\nthis.upload=uploadPaymentReceipt;',ctx)
  return {entry,upload:()=>ctx.upload(entry),trace}
 }
@@ -636,7 +649,7 @@ test('previously uploaded signed receipt prepares second pickup FORM without ano
   '9e28b511-5e20-4a1f-8e4f-16db71e02109'+'?s='+'a'.repeat(64)
  const entry={interactionId:id,idempotencyKey:'411aae34-6cfa-4e4f-a0b8-124f677d163b',
   status:'ACCEPTED',agentDecision:'ACCEPTED',
-  paymentExpiresAt:new Date(Date.now()+360000).toISOString(),
+  paymentCheckoutReady:true,paymentExpiresAt:new Date(Date.now()+360000).toISOString(),
   receiptUpload:{status:'UPLOADED',imageUrl:signed},
   orderForm:{title:'VALIDACIÓN DE RECOJO',fields:[
    {variable:'Tienda de recojo',value:'Nogales'},
@@ -657,6 +670,7 @@ test('previously uploaded signed receipt prepares second pickup FORM without ano
     agentMessages:[{id:'af8de549-d602-4114-9271-187d9dbb6d03'}]}}
   },uuid:()=> '5910f259-5dbf-40de-8821-2c3f08753b92',
   persistInteraction:()=>{},responseError:()=>Error('Unexpected status')}
+ installPaymentGuard(ctx)
  vm.runInNewContext(src.slice(start,end)+'\nthis.prepare=preparePaymentConfirmation;',ctx)
  const prepared=await ctx.prepare(entry,form)
  assert.equal(prepared.status,'PREPARED')

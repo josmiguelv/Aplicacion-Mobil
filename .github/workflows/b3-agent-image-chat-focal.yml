@@ -1,5 +1,8 @@
 name: Pollos B3 Android agent image chat focal
 on:
+  push:
+    branches: [feat/b3-android-agent-chat-images-20261129]
+  workflow_dispatch:
   pull_request:
     paths:
       - 'app/src/main/assets/chat-image-contract.js'
@@ -17,6 +20,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
