@@ -1117,6 +1117,7 @@ function syncOrderSocket(entry){
  const eligible=selected?.interactionId&&selected?.idempotencyKey&&
   selected?.body?.appId&&selected?.body?.storeId&&
   !b3TerminalChatIds.has(selected.interactionId)&&
+  !window.B3OrderAvailability?.isCommunicationCloseConfirmed?.(selected.interactionId)&&
   ['PENDING','ACCEPTED'].includes(selected.status)&&
   (openedEligible||ongoingAcceptedConversation||
    selected.agentDecision!=='ACCEPTED'&&selected.agentDecision!=='REJECTED');
@@ -1415,6 +1416,7 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
   if(checkoutCancelInFlight||api.readInteraction?.()?.interactionId!==entry.interactionId)return;
   const store=shops.find(x=>x.id===entry.body.storeId);
   if(result.clientStatus==='EXPIRED'||result.clientStatus==='CANCELLED'){
+   closeCancelledTerminal(entry,result.clientStatus);
    resetDeliveryOrderContact();
    const cancelled=result.clientStatus==='CANCELLED';
    deliveryAvailability={status:cancelled?'CANCELLED':'UNAVAILABLE',storeName:store?.name||'',candidateNames:[],
@@ -1446,9 +1448,7 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
   if(result.decision==='REJECTED'){
    b3FlowTrace('FIRST_REJECT_VERIFIED');
    b3FlowTrace('FIRST_FORM_ACK_TO_REJECT',b3ConversationElapsed(entry.interactionId,'formAck'));
-   // The public Admin close contract has no AGENT_REJECTED reason.
-   // Never claim a client cancellation to close a rejection remotely.
-   finishTerminalOrderCommunication(entry.interactionId);
+   closeCancelledTerminal(entry,'FIRST_REJECTED');
    if(entry.orderForm?.title==='VALIDACIÓN DE RECOJO'){
     pickupRequestError='La tienda seleccionada no tiene disponible el producto solicitado. Puedes elegir otra tienda para realizar tu pedido.';
     revealVerifiedResponse(api.readInteraction?.()||entry,'order','REJECTED');render();return;
@@ -2260,6 +2260,16 @@ function beginNewCheckoutAfterRejection(){
  clearDeliveryAvailability();save();
  return true;
 }
+function beginNewCheckoutAfterPaymentRejection(){
+ const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
+ if(entry?.paymentConfirmation?.status!=='REJECTED')return false;
+ closeCancelledTerminal(entry,'PAYMENT_REJECTED_DISMISSED');
+ if(!api.dismissRejectedInteraction?.(entry.interactionId))return false;
+ stopAgentDecisionPoll();if(paymentDecisionTimer!==null)clearTimeout(paymentDecisionTimer);paymentDecisionTimer=null;
+ ++deliveryValidationGeneration;deliveryRequestPending=false;checkoutPending=false;checkoutRefreshPending=false;
+ st.quote=null;st.store='';st.pay='';st.cash='';paymentFormError='';clearDeliveryAvailability();save();
+ console.info('[B3] CART_UNLOCKED');return true;
+}
 function beginNewOrderAfterPayment(){
  const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
  if(entry?.paymentConfirmation?.status!=='ACCEPTED')return false;
@@ -2286,7 +2296,7 @@ function beginNewOrderAfterPayment(){
 }
 function nav(tab){
  if(tab==='chat'){openChatOverlay();return}
- if(tab==='inicio'||tab==='carta')beginNewOrderAfterPayment();
+ if(tab==='inicio'||tab==='carta'){beginNewOrderAfterPayment();beginNewCheckoutAfterPaymentRejection();}
  if(tab==='inicio')beginNewCheckoutAfterRejection();
  checkoutPending=false;selectedHomeStore=null;selectedVacancyId=null;fulfillmentModal=null;
  st.tab=tab;st.stage='app';window.scrollTo({top:0});render();
@@ -3999,6 +4009,7 @@ async function pollPaymentDecision(wsWake=false){
     if(current.orderForm?.title==='VALIDACIÓN DE RECOJO')recordVerifiedPickupOrder(current);
     else recordVerifiedPaymentOrder(current);
    }
+   if(result.decision==='REJECTED')closeCancelledTerminal(current,'PAYMENT_REJECTED');
    revealVerifiedResponse(current,'payment',result.decision);
    return;
   }
@@ -4412,15 +4423,24 @@ async function fetchOrderChatMessages(id,{background=false,wsWake=false,realtime
 
 let b3ChatBusy=false;
 const b3ChatClosedByServer=new Set();
-const b3TerminalChatIds=new Set();
+const b3TerminalChatIds=new Set(JSON.parse(localStorage.getItem('b3-terminal-chat-ids-v1')||'[]'));
 function terminalOrderChat(id){
  return !!id&&(b3TerminalChatIds.has(id)||!!st.orders?.some(o=>o?.interactionId===id&&['DELIVERED','CANCELLED'].includes(o.status)));
 }
 // Keep the terminal chat readable, but stop its socket without touching
 // another order's currently active conversation.
+function closeCancelledTerminal(entry,cause){
+ if(!entry?.interactionId)return;
+ const api=window.B3OrderAvailability;
+ try{api.queueCommunicationClose(entry,'CLIENT_CANCELLED');console.info('[B3] COMMUNICATION_CLOSE_REQUEST',cause);}
+ catch(error){console.warn('[B3] close queue failed',cause,error?.name);}
+ finishTerminalOrderCommunication(entry.interactionId);
+ void api.flushCommunicationCloses();
+}
 function finishTerminalOrderCommunication(interactionId){
  if(!interactionId)return;
  b3TerminalChatIds.add(interactionId);
+ try{localStorage.setItem('b3-terminal-chat-ids-v1',JSON.stringify([...b3TerminalChatIds]));}catch(error){console.warn('[B3] terminal persistence failed',error?.name);}
  const opening=b3WsOpeningRechecks.get(interactionId);
  if(opening!==undefined){clearTimeout(opening);b3WsOpeningRechecks.delete(interactionId)}
  const timer=b3ChatEventTimers.get(interactionId);
@@ -5897,7 +5917,7 @@ void initializeCatalogAtSplash();
 // Las notificaciones son opcionales y no bloquean Inicio.
 void fetchNotifications();
 // Android computes the deadline from the published minutes and verified
-// acceptance. No additional server request is made when the timer expires.
+// acceptance. Close the remote communication when the timer expires.
 let lastLocalExpiryInteractionId='';
 function showLocalPaymentExpiry(entry){
  if(!entry?.interactionId||entry.status!=='ACCEPTED'||entry.paymentConfirmation||
@@ -5905,6 +5925,7 @@ function showLocalPaymentExpiry(entry){
     Date.now()<Date.parse(entry.paymentExpiresAt))return;
  if(lastLocalExpiryInteractionId===entry.interactionId)return;
  lastLocalExpiryInteractionId=entry.interactionId;
+ closeCancelledTerminal(entry,'PAYMENT_EXPIRED');
  st.quote=null;st.store='';st.pay='';
  deliveryAvailability={status:'ERROR',storeName:'',candidateNames:[],
   message:'El plazo para pagar terminó. No se enviarán comprobantes fuera de plazo.'};
