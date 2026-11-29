@@ -436,7 +436,7 @@ test('pending customer chat bubble remains at same position after HTTP ACK',()=>
  assert.equal(context.stable('order-a',[earlier,pending]).at(-1).kind,'sending')
  const confirmed={...pending,kind:'customer'}
  assert.equal(context.stable('order-a',[confirmed,earlier]).at(-1).kind,'customer')
- assert.match(app,/b3ChatSending\.set\(id,\{id:key,text,at:sentAt\}\)/)
+ assert.match(app,/b3ChatSending\.set\(id,\{id:key,text,at:sentAt,state:'HTTP_START'\}\)/)
  assert.match(app,/sent\.push\(\{id:key,text,at:sentAt\}\)/)
  assert.match(app,/key:'chat:'\+pending\.id/)
 })
@@ -692,9 +692,10 @@ test('foreground chat reserves GET capacity so customer text does not wait behin
  const before=h.now()
  await h.request({operation:'INTERACTION_CHAT_TEXT'})
  assert.equal(h.now(),before,'one chat POST must proceed after six verified GETs')
- for(let i=0;i<2;i++)await h.wait({...status,wsWake:true})
+ await h.wait({...status,wsWake:true})
  await h.request({operation:'INTERACTION_CHAT_TEXT'})
- assert.equal(h.now(),before,'second customer text has its own reserved budget slot')
+ await h.request({operation:'INTERACTION_CHAT_TEXT'})
+ assert.equal(h.now(),before,'chat sends keep two budget slots after WSS verification')
  assert.equal(h.readCalls(h.now()).length,10)
  assert.equal(h.allowance({operation:'INTERACTION_CHAT_TEXT'}),10)
  h.chatPriority(false)
@@ -741,7 +742,7 @@ function verifiedReplyNotificationHarness(){
   navigator:{vibrate:()=>{throw Error('native bridge expected')}}
  }
  vm.runInNewContext(app.slice(start,end)+
-  '\nthis.observe=observeVerifiedAdvisorMessages;this.unread=chatUnreadIds;this.markSeen=markChatRepliesSeen;',ctx)
+  '\nthis.observe=observeVerifiedAdvisorMessages;this.unread=chatUnreadIds;this.markSeen=markChatRepliesSeen;this.setOpen=v=>chatOverlay=v;',ctx)
  const msg=(id,text='Respuesta del asesor')=>({id,text})
  return {ctx,entry,id,state,vibrations,status,button,oldId,newerId,latestId,
   msg,observe:ctx.observe,unread:ctx.unread,markSeen:ctx.markSeen}
@@ -771,7 +772,7 @@ test('verified advisor reply vibrates once and increments unread badge only once
 test('chat already open vibrates once for new advisor reply but does not mark unread',()=>{
  const h=verifiedReplyNotificationHarness()
  h.observe(h.entry,[h.msg(h.oldId)],{realtime:false})
- h.ctx.chatOverlay={}
+ h.ctx.setOpen({})
  h.observe(h.entry,[h.msg(h.oldId),h.msg(h.newerId)],{realtime:true})
  assert.equal(h.vibrations.length,1)
  assert.equal(h.unread(h.id).length,0)
