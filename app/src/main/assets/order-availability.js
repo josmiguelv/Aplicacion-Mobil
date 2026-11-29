@@ -988,7 +988,7 @@
       traceOrder('FORM2_RECEIPT_HTTP_FAILED',Date.now()-receiptApiAt);
       item.status='UNCERTAIN';persistInteraction(current);throw error;
     }
-    const status=Number(response.status);
+    const status=Number(response.status)||0;
     // A local Android contract rejection never starts an HTTP upload.
     // HTTP 4xx errors from this dedicated route are also rejected before
     // the receipt image INSERT; ambiguous network/5xx remain UNCERTAIN.
