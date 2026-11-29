@@ -1,3 +1,9 @@
+# Archivo histórico — no es el contrato vigente
+
+Consultar [README.md](README.md) para la arquitectura y operación actual. El contenido V11/V12 anterior describe un piloto y contiene reglas obsoletas (B3_API_BASE configurable, pedidos simulados). Se conserva abajo exclusivamente como referencia histórica.
+
+---
+
 # Pollos B3 Android V11 — modalidades e integración de catálogo
 
 Partiendo del prototipo V10 de WebView, esta versión modifica **solo** los recorridos de modalidad y ubicación, más el filtro de pagos necesario para que los tres recorridos sean coherentes. El resto de pantallas queda en demostración.

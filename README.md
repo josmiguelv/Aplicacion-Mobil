@@ -1,82 +1,71 @@
-# Pollos B3 — Android V11 (WebView) · entrega de código fuente
+# Pollos B3 — aplicación móvil Android
 
-Este es el desarrollo funcional basado en la V10 validada en el chat, **conservando sus pantallas**. Contiene el nuevo selector de modalidad en Inicio, dirección y GPS para delivery, selección de local para recojo/consumo, advertencia sobre disponibilidad de mesas, y métodos de pago filtrados por configuración de la web.
+Documentación vigente al 29/11/2026. Repositorio de Android únicamente: `josmiguelv/Aplicacion-Mobil`.
 
-Esta rama de GitHub tiene una implementación Android WebView; **es diferente** de la rama Compose inicial (PR #1), que no debe fusionarse simultáneamente. Ver `README_V11_INTEGRATION.md` para API y limitaciones.
+## Rama de desarrollo
+`feat/b3-android-agent-chat-images-20261129`. El merge `1976685` reúne los 131 commits exclusivos de FORM/UX y los 7 del chat de imágenes. No desarrollar en ramas históricas ni fusionar Compose con WebView. No modificar TU VERSO, Integrador ni Administrador Web desde este repositorio.
 
-## Compilar
-
-Abrir esta carpeta raíz en Android Studio con JDK 17, SDK 35, Gradle 8.11.1 y Android Gradle Plugin 8.7.3. Compilar `app:assembleDebug` o Build APK(s). **No se ha probado este APK en un dispositivo físico**.
-
-## API de Administrador Web — dominio definitivo
-
-Pollos B3 Android utiliza siempre **https://integrador.integra-b2g.com**.
-La URL está definida una sola vez en `app/build.gradle` como `apiBase` y
-se incorpora a los recursos `b3_api_base` y `b3_notifications_api_base`.
-El mismo origen se reutiliza para catálogo, pedidos, reservas, pagos,
-notificaciones y conexión WebSocket sobre `wss://`.
-
-No es necesaria la variable `B3_API_BASE` en `.env`, `.env.example`,
-propiedades Gradle ni variables de entorno. Los valores antiguos se ignoran.
-El archivo `.env`, si existe, sigue siendo opcional para
-`B3_GOOGLE_WEB_CLIENT_ID` (identificador público de Google).
-
-Compilar e instalar sobre la aplicación existente:
+## Arquitectura y compilación
+- Android nativo Java + WebView, assets HTML/CSS/JS empaquetados; JDK 17, Gradle 8.11.1, SDK 35, AGP 8.7.3.
+- App ID `com.integrab2g.pollosb3`, minSdk 24, targetSdk 35.
+- `MainActivity.java`: puente nativo, transporte HTTPS, selector de comprobante, autenticación Google, ubicación, vibraciones y notificaciones.
+- `app.js`: catálogo, navegación, checkout, recuperación, chat, seguimiento y UX.
+- `order-availability.js`: persistencia de interacciones, idempotencia, lectura autenticada, prioridad de tráfico, cierre, FORM y pago.
+- `pickup-order-contract.js`, `reservation-forms.js`: contratos por modalidad.
+- `chat-image-contract.js`: proyección segura de imágenes de agente; debe cargarse antes de order-availability.js.
+- `styles.css` e `images/`: presentación local.
 
 ```powershell
+git fetch origin
+git switch feat/b3-android-agent-chat-images-20261129
+git pull --ff-only origin feat/b3-android-agent-chat-images-20261129
 .\gradlew.bat assembleDebug
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 & $adb devices
 & $adb install -r ".\app\build\outputs\apk\debug\app-debug.apk"
 ```
 
-La APK se genera en `app/build/outputs/apk/debug/app-debug.apk`. No se
-requiere desinstalar la versión anterior si la firma es compatible.
-Una compilación exitosa no garantiza que las API del servidor respondan:
-la conectividad y los endpoints se comprueban de forma independiente.
+Usar `-e` para emulador o `-s SERIAL` si hay varios dispositivos. No desinstalar salvo necesidad: se perderían datos locales. No utilizar force pull/reset para resolver cambios locales.
 
-## Conexión a la web
+## Integración y operación
+Origen único fijo: `https://integrador.integra-b2g.com`, definido en app/build.gradle y leído por AndroidBridge. No usar B3_API_BASE en .env. .env opcional exclusivamente para el identificador público B3_GOOGLE_WEB_CLIENT_ID. Sin secretos S2S en el APK. La configuración publicada es fuente única de sedes, catálogo, horarios, cobertura, promociones, métodos y temporizadores. No inventar información comercial.
 
-La app lee `API_BASE` desde `AndroidBridge.getApiBase()`; configura la URL HTTPS del servicio `Aplicacion-Web-Admin-Movil` antes de distribuir APK. La web publica productos, fotos, promociones, locales, cobertura, modalidades y métodos; Android consulta exclusivamente la versión publicada. No incluir claves privadas en el cliente.
+- GET /api/v1/mobile/config?appId=com.integrab2g.pollosb3.
+- Delivery: dirección, geocodificación, candidatos y tarifas estimadas; seleccionar sede mediante aprobación y conservar cotización ya calculada. Distancia recta no equivale a recorrido vial.
+- Recojo inmediato/programado: sede, horario y disponibilidad; sin tarifa delivery. Reservas: validar contrato, disponibilidad y fecha/hora de Lima.
+- Crear interacción y enviar primer FORM como operaciones distintas. Confirmar ACK real antes de considerar formulario entregado. Aceptación/rechazo se deriva de respuestas verificadas; si orderAcceptance está deshabilitado, el código permite aprobación por política publicada tras ACK, sin inventar mensaje del agente.
+- Pago: segundo FORM independiente, historial previo como baseline, claves idempotentes propias. Comprobante JPG/PNG, máximo 4 MB según UI; URL HTTPS firmada. Efectivo no requiere comprobante ni equivale a dinero cobrado. No reenviar automáticamente cuando resultado de transporte sea incierto.
+- Temporizadores: primer FORM tras ACK; segundo FORM tras su ACK, no durante selección del método. Configuración publicada orderAcceptance, paymentTimeEnabled, paymentWaitMinutes. No reiniciar por render. La aprobación automática del segundo FORM con paymentTimeEnabled=false requiere validación/cierre pendiente.
+- Chat: texto cliente/agente, prioridad y coalescencia de GET, orden estable, avisos y vibración; imágenes del agente con type IMAGE y URL firmada del origen api.tuverso.integra-b2g.com. Ampliación local. No aceptar URL arbitraria ni registrar firma en logs. El contrato no acredita envío de adjuntos genéricos desde cliente.
+- Seguimiento: estados verificados, histórico local, cierre de comunicación, favoritos y encuesta opcional. No considerar estado técnico de interacción como aceptación comercial.
+- Seguridad: X-Order-Access-Key e Idempotency-Key según contrato; no publicar claves, datos de cliente ni comprobantes. Mantener validaciones y no crear pedidos duplicados.
 
-**Importante:** todavía no existe endpoint de creación de pedidos ni pasarela de pagos. No se hacen pedidos comerciales ni cobros reales. Tampoco se garantiza mesa en el local. Los datos antiguos de demostración siguen referenciales cuando la API no está conectada.
-## Favorite, tracking and feedback (feature pilot)
+## UX y recursos
+Splash de 3 s nominal, progreso visual hasta 95% mientras carga y 100% al estar listo; error con reintento. Saludo Hola con identidad asociada y fallback del último pedido. Imágenes locales de espera del primer y segundo FORM y confirmación. Los recursos requeridos en app/src/main/assets/images/ son:
+- b3_splash_background.webp
+- b3_wait_first_form.webp
+- b3_wait_payment.webp
+- b3_payment_confirmed.webp
 
-- **Inicio** displays a favorite order card only after a completed order has been explicitly saved as favorite. The app asks to replace an existing favorite when a different order is completed, and never changes it without confirmation. Reordering reloads current catalog products and proceeds through the normal fulfillment choice, checking delivery/pickup again. Favorite data persists only in the local device during this pilot.
-- **Pedidos** is accessible to guests with local order history; it no longer forces demo sign-in. The detail shows RECEIVED → ACCEPTED → PREPARING → DISPATCH → DELIVERED as a purely visual five-step timeline. **Demo orders are prominently labeled and do not reflect staff processing.** Tests can advance their stage manually using the *Simular siguiente etapa* control; no staff or real delivery confirmation is fabricated.
-- The timeline remains active for **less than 60 minutes from the recorded delivery timestamp**. From that point the order remains in history as delivered, with a summary instead of live stages.
-- Upon the delivery event, the app prompts whether to save a different basket as the favorite; afterwards it can show an **optional and dismissible bottom-sheet satisfaction survey** (one to five stars, experience tags, optional 250-character comment). Closing it does not block navigation or mark the review as answered; the order detail offers a later rating opportunity.
-- **No commercial order submission, backend order status events or feedback ingestion exist yet.** Demo ratings and demo favorite choices are kept only on the device. These UI behaviors must be wired to authenticated staff order status events, secure guest tracking capability and a real opinion endpoint when the ordering backend is built. Do not expose simulated tracking as real order events.
+Estos cuatro binarios estaban pendientes de subir al cierre de la consolidación; comprobar presencia en Git, no confundir código integrado con recurso disponible.
 
-Focused verification: `node scripts/order-experience-smoke.mjs`, followed by `gradle :app:assembleDebug`. GitHub Actions runs both checks.
+## Pruebas y CI
+Node 22. Ejecutar sintaxis y pruebas focalizadas:
+```sh
+node --check app/src/main/assets/app.js
+node --check app/src/main/assets/order-availability.js
+node --check app/src/main/assets/chat-image-contract.js
+node --test scripts/mobile-chat-agent-images.test.mjs
+node --test scripts/checkout-http429-budget.test.mjs
+node scripts/order-experience-smoke.mjs
+node scripts/app-links-smoke.mjs
+```
+GitHub Actions: workflow de imágenes compila APK; workflow FORM ejecuta regresión de tráfico sin duplicar compilación. Las suites históricas requieren actualización de fixtures y expectativas (URL fija, DOM, temporizadores y funciones retiradas). No desactivar controles ni declarar PASS sin resultado. En 1976685 el focal imágenes y APK pasó, cuatro workflows generales fallaron. La corrección de fixtures posterior requiere nueva ejecución.
 
+## Antes de distribuir
+Verificar en dos celulares: Delivery/Recojo/reserva, aceptación/rechazo, expiración y recuperación tras reinicio, pago efectivo y comprobante, chat imagen y texto, orden y vibración, cierre confirmado, historial, encuesta opcional, promociones y errores de red/429/503. Probar pago deshabilitado, cierre HTTP 409 y archivos WebP presentes. APK debug exitoso no certifica producción ni backend. No probar creando pedidos comerciales sin autorización.
 
-## Solicitud de aprobación de pedido por Delivery — FORM obligatorio (22/11/2026)
+Diagnóstico: B3OrderTrace, B3TrafficAudit, B3FormAudit y mensajes de consola sin PII. Conservar logs de etapas/tiempos, no cuerpos ni credenciales.
 
-Exclusivamente en **Android Pollos B3**: después de crear una interacción mediante `POST /api/v1/mobile/interactions`, la solicitud de **aprobación comercial del pedido** se envía por `POST /api/v1/mobile/interactions/{interactionId}/message` con `type: "FORM"`. No existen bandera de activación, modo `TEXT` ni fallback en este flujo.
-
-El formulario tiene exactamente **cinco** campos `variable`/`value`, conforme a la última especificación de auditoría: **Productos**, **Subtotal**, **Delivery** (`Por calcular`), **Total final** (`Pendiente de confirmación`) y **Dirección y referencia** (en un solo campo). Si no hay referencia, la última fila contiene solo la dirección. No incluye **Cliente** ni **Teléfono**: esos datos ya viajan en `customer` al crear la interacción.
-
-Los campos de productos/precios son una representación de la carta publicada en el móvil, **no son autoridad para pagos**. El administrador debe recalcular desde su catálogo antes de validar un importe. La respuesta del asesor debe leerse desde los mensajes verificados `OUTBOUND`: `aceptar/acepto/aceptado/aceptada` equivale a `ACCEPTED`; `rechazar/rechazado/rechazada` a `REJECTED`. Que la interacción esté técnicamente `ACCEPTED` no implica que el pedido haya sido aprobado. El cierre sin respuesta comercial es no confirmado.
-
-**Alcance:** `FORM` se utiliza únicamente para solicitar aprobación del pedido de Delivery. Cancelaciones, seguimiento, cotizaciones, pagos y notificaciones no lo usan. La creación utiliza `Idempotency-Key` propio, mientras que el FORM utiliza **otra clave UUID persistente** y el `X-Order-Access-Key` original. Reintentos permitidos usan el mismo FORM y la misma clave. Tras HTTP 503, timeout o fallo de transporte incierto se **suspende el reenvío automático** hasta que el backend pueda confirmar si registró el FORM. Tras HTTP 400/409 o un HTTP 200 sin `type: "FORM"`, no se confirma entrega ni se reenvía automáticamente.
-
-**Compilación estándar:** `.\gradlew.bat assembleDebug`. El origen fijo del Administrador es `https://integrador.integra-b2g.com`. Se retiró `B3_ORDER_FORM_ENABLED`.
-
-**Dependencia externa conocida:** la última implementación del administrador revisada todavía valida el cuerpo antiguo del endpoint `/message` y puede rechazar un `FORM`. No se ha modificado el administrador ni TU VERSO en este cambio. Hasta verificar compatibilidad en el administrador, no afirmar entrega real del FORM ni botones renderizados.
-
-### Auditoría focal FORM vs TEXT
-
-- Pruebas sin red ni datos productivos: `node --test scripts/order-form-audit-focus.test.mjs`. Son cuatro escenarios: FORM con cinco variables, rechazo de seis, respuesta TEXT no aceptada como FORM y reintento idempotente del mismo FORM.
-- Metadatos no sensibles por `adb logcat -s B3FormAudit`: `JS_BUILD`, `NATIVE_VALIDATED`, `HTTP_OUTBOUND`, `HTTP_BODY_WRITTEN`, `HTTP_RESPONSE`, `JS_RESPONSE`, `LOCAL_REJECT` y `TRANSPORT_ERROR`. Nunca se registran UUID, claves, nombres, números, direcciones ni cuerpo JSON.
-- El puente distingue `LOCAL_CONTRACT_REJECTED` (no salió HTTP) de respuestas HTTP reales. Para marcar `messageDelivered=true`, el Administrador debe responder HTTP 200 con `interactionId` correcto, `messageId` UUID, `delivered: true` y `type: "FORM"`.
-- **Bloqueo externo sin resolver en Android:** el contrato revisado del Administrador `server/mobile-tuverso-routes.mjs` todavía exige el cuerpo legado en `/message`, rechaza `type/form` con HTTP 400 y su integración `server/tuverso-mobile-connector.mjs` solo transmite `{text}` a TU VERSO. No se modifica el servidor aquí. La compilación Android correcta NO demuestra registro de FORM en TU VERSO.
-
-### Manejo de HTTP 429 durante la aprobación de Delivery (22/11/2026)
-
-- `INTERACTION_CREATE` y `INTERACTION_MESSAGE` siguen siendo operaciones distintas. Un CREATE exitoso **no** demuestra entrega del FORM, y no habilita pago.
-- Si el POST de `FORM` responde **HTTP 429**, Android conserva en la misma interacción `messageIdempotencyKey`, `message429Attempts` y `messageRetryAt`. El retardo crece de **30 s → 60 s → 120 s → 240 s → 300 s** (límite). Durante ese plazo no se hace otro POST FORM, tampoco tras reiniciar la app o volver a renderizar la pantalla.
-- Se centralizan las llamadas simultáneas del checkout y del polling en **un solo POST FORM en vuelo**, con la misma promesa y clave. Las consultas de estado no pueden sobrescribir accidentalmente el cooldown o el ACK del FORM.
-- Si el envío termina en 503, timeout, transporte incierto o confirmación incompatible, Android **no reenvía** el FORM automáticamente: conserva el estado para verificación de servidor. HTTP 400/409 detiene el envío automático. Los reintentos admitidos conservan el mismo `interactionId`, cuerpo JSON, `X-Order-Access-Key` y `Idempotency-Key` del FORM.
-- El cliente ve **«Estamos confirmando tu pedido»** cuando el CREATE está confirmado pero el FORM todavía no. La descripción es neutra, sin `HTTP 429`, `HTTP 503`, detalles internos ni promesas de entrega no confirmada. La aplicación no avanza al pago hasta obtener la entrega verificada del FORM y la decisión comercial del asesor.
-- Verificación: `node --test scripts/order-form-audit-focus.test.mjs` (incluye contador de 429, reloj sintético, reintentos, concurrencia y consulta de estado con snapshot desactualizado) y `node --test scripts/order-availability-flow.test.mjs`.
+## Historial
+README_V11_INTEGRATION.md describe fases históricas; no usar como contrato actual. El historial Git conserva especificaciones anteriores. La documentación vigente y las pruebas actuales prevalecen sobre descripciones de demo antiguas. Ver también AGENTS.md para reglas de cambios.
