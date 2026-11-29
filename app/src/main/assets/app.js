@@ -1569,7 +1569,7 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
    scheduleAgentDecisionPoll(retryMs);
  }
 }
-async function requestBackendOrderAvailability({address,district,run,silent}){
+async function requestBackendOrderAvailability({address,district,run,silent,expiredStores=[],acceptancePolicy=null}){
  requireImmediateOrderFlow();
  const api=window.B3OrderAvailability;
  if(!api?.checkAgentAvailability||!api?.quoteDelivery||!api?.createInteraction||
@@ -1616,7 +1616,7 @@ async function requestBackendOrderAvailability({address,district,run,silent}){
  // Calculate and cache each eligible store's delivery fee BEFORE checking an
  // agent or creating a TU VERSO interaction. Acceptance only reads this value.
  prepareDeliveryQuotes(candidates,address,district,loc);
- const tried=new Set(api.rejectedStores(requestSeriesKey(address,district)));
+ const tried=new Set([...api.rejectedStores(requestSeriesKey(address,district)),...expiredStores]);
  const consultable=candidates.filter(({store})=>storeAvailabilitySetting(store)===true&&!tried.has(store.id));
  if(!consultable.length){
   deliveryAvailability={status:'UNAVAILABLE',storeName:'',candidateNames:[],
@@ -1656,7 +1656,7 @@ async function requestBackendOrderAvailability({address,district,run,silent}){
  if(!active())return false;
  const entry=api.prepareInteraction({appId:APP_ID,storeId:selected.id,catalogRevision:publishedRevision,
   items:publishedOrderItems(),address,district,customer:deliveryRequestCustomer(address,district),
-  orderForm:deliveryOrderTicketForm(address,district),orderAcceptanceRequired:publishedOrderAcceptance.enabled});
+  orderForm:deliveryOrderTicketForm(address,district),orderAcceptanceRequired:acceptancePolicy?.enabled??publishedOrderAcceptance.enabled,orderAcceptanceMinutes:acceptancePolicy?.minutes??publishedOrderAcceptance.minutes,orderTriedStores:expiredStores});
  deliveryAvailability={status:'CREATE_UNCERTAIN',storeName:selected.name,candidateNames:[],
   message:'Enviando la solicitud. Continuaremos automáticamente cuando el local responda.'};
  render();
@@ -3503,6 +3503,7 @@ function availability(){
     </div>
     <h2>${esc(title)}</h2>
     <p class="b3-single-wait-detail">${esc(detail)}</p>
+    ${firstFormClockHtml(request)}
     <div class="b3-single-wait-progress" aria-label="Progreso de la solicitud">
      <span class="${confirmed?'complete':'current'}">${ic(confirmed?'check':'clock',16)} Solicitud</span>
      <span class="${confirmed&&relayDone&&!responded?'current':confirmed&&relayDone?'complete':''}">${ic(confirmed&&relayDone?'check':'clock',16)} Detalle</span>
@@ -4066,7 +4067,7 @@ async function submitPickupRequest(){
    catalogRevision:publishedRevision,items,customer:{
     firstName:String(st.profile.first||'').trim(),lastName:String(st.profile.last||'').trim(),
     phone:internationalMobile(st.profile.phone),mode:'pickup'
-   },orderForm:form,orderAcceptanceRequired:publishedOrderAcceptance.enabled});
+   },orderForm:form,orderAcceptanceRequired:publishedOrderAcceptance.enabled,orderAcceptanceMinutes:publishedOrderAcceptance.minutes});
   const availability=await api.checkAgentAvailability({appId:APP_ID,storeId:selected.id});
   if(!availability.available)throw Error('La tienda seleccionada no tiene un agente disponible en este momento.');
   await api.createInteraction(entry);
@@ -4094,6 +4095,12 @@ function completeAcceptedPickup(entry){
  }
  catch(error){pickupRequestError=String(error.message||'No se pudo habilitar el pago');render();}
 }
+function firstFormClock(entry){
+ if(entry?.status!=='PENDING'||entry.orderAcceptanceRequired!==true||!Number.isFinite(entry.orderAcceptanceDeadline))return '';
+ const seconds=Math.max(0,Math.ceil((entry.orderAcceptanceDeadline-Date.now())/1000));
+ return String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
+}
+function firstFormClockHtml(entry){const label=firstFormClock(entry);return label?'<div class="b3-checkout-clock" role="status">Tiempo para confirmar tu pedido: <strong data-first-form-clock>'+label+'</strong></div>':'';}
 function pickupAgentWaitView(entry,{preparing=false}={}){
  const confirmed=!!entry?.interactionId;
  const delivered=entry?.messageDelivered===true;
@@ -4111,6 +4118,7 @@ function pickupAgentWaitView(entry,{preparing=false}={}){
    <i class="b3-orbit-particle first"></i><i class="b3-orbit-particle second"></i>
   </div>
   <h2>${esc(title)}</h2><p class="b3-single-wait-detail">${esc(detail)}</p>
+  ${firstFormClockHtml(entry)}
   <div class="b3-single-wait-progress" aria-label="Progreso de la solicitud">
    <span class="${confirmed?'complete':'current'}">${ic(confirmed?'check':'clock',16)} Solicitud</span>
    <span class="${confirmed&&delivered?'complete':confirmed?'current':''}">${ic(confirmed&&delivered?'check':'clock',16)} Detalle</span>
@@ -5928,6 +5936,42 @@ void initializeCatalogAtSplash();
 void fetchNotifications();
 // Android computes the deadline from the published minutes and verified
 // acceptance. Close the remote communication when the timer expires.
+let firstFormExpiryBusy=false;
+async function processFirstFormExpiry(){
+ const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
+ if(firstFormExpiryBusy||checkoutCancelInFlight||!entry?.interactionId)return;
+ if(!entry.orderAcceptanceExpired&&!(entry.status==='PENDING'&&entry.orderAcceptanceRequired===true&&Number.isFinite(entry.orderAcceptanceDeadline)&&Date.now()>=entry.orderAcceptanceDeadline))return;
+ firstFormExpiryBusy=true;
+ try{
+  if(!entry.orderAcceptanceExpired&&!api.expireOrderAcceptance(entry))return;
+  stopAgentDecisionPoll();finishTerminalOrderCommunication(entry.interactionId);
+  await api.flushCommunicationCloses();
+  if(!api.isCommunicationCloseConfirmed(entry.interactionId)||api.readInteraction()?.interactionId!==entry.interactionId)return;
+  const marker='b3-first-form-expiry-handled:'+entry.interactionId;
+  if(localStorage.getItem(marker))return;
+  if(st.mode!=='delivery'||entry.body?.customer?.mode!=='delivery'){
+   localStorage.setItem(marker,'1');pickupRequestError='La tienda no confirmó tu pedido dentro del tiempo establecido.';if(st.stage==='availability')render();return;
+  }
+  if(deliveryRequestPending||agentDecisionPolling)return;
+  const address=entry.body.customer.address,district=entry.body.customer.district;
+  if(st.profile.address!==address||st.profile.district!==district)return;
+  const expiredStores=[...new Set([...(entry.orderTriedStores||[]),entry.body.storeId])];
+  const run=++deliveryValidationGeneration;
+  deliveryRequestPending=true;
+  try{
+   deliveryAvailability={status:'CHECKING_STORES',storeName:'',candidateNames:[],message:'La sede no respondió a tiempo. Buscando otra sede disponible.'};
+   screen('availability');
+   await requestBackendOrderAvailability({address,district,run,silent:false,expiredStores,acceptancePolicy:{enabled:true,minutes:entry.orderAcceptanceMinutes}});
+   localStorage.setItem(marker,'1');
+  }finally{deliveryRequestPending=false;render();}
+ }catch(error){console.warn('[B3] First FORM expiry recovery pending',error?.message);}
+ finally{firstFormExpiryBusy=false;}
+}
+setInterval(()=>{
+ const entry=window.B3OrderAvailability?.readInteraction?.();
+ const label=firstFormClock(entry);document.querySelectorAll('[data-first-form-clock]').forEach(n=>{n.textContent=label||'00:00'});
+ void processFirstFormExpiry();
+},1000);
 let lastLocalExpiryInteractionId='';
 function showLocalPaymentExpiry(entry){
  if(!entry?.interactionId||entry.status!=='ACCEPTED'||entry.paymentConfirmation||
