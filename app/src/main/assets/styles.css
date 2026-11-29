@@ -1145,3 +1145,11 @@ html,body,#app{min-width:0;width:100%;overflow-x:clip}
  align-self:flex-start;margin-left:0;margin-right:0;
  background:#f3f2f2;border-color:#efeaeb;border-radius:17px 17px 17px 5px
 }
+
+/* Pollos B3 receipt picker: show persisted selection instead of a reset file input. */
+.b3-receipt-picker{position:relative;margin:12px 0 6px}
+.b3-receipt-input{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.b3-receipt-select{display:block;text-align:center;padding:14px 12px;border:1.5px solid #dc1529;border-radius:13px;background:#fff8f8;color:#aa1425;font-size:14px;font-weight:800;cursor:pointer}
+.b3-receipt-picker:focus-within .b3-receipt-select{outline:2px solid #c20019;outline-offset:2px}
+.b3-receipt-picker:has(.b3-receipt-input:disabled) .b3-receipt-select{opacity:.6;cursor:wait}
+.b3-receipt-selection{font-size:13px;color:#5d5050;background:#f8f7f7;border-radius:12px;padding:12px 13px;margin:10px 0;overflow-wrap:anywhere;line-height:1.45}
