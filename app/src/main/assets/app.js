@@ -4082,6 +4082,49 @@ const b3ChatReceived=new Map();
 const b3ChatPendingRefresh=new Set();
 let b3ChatFallbackTimer=null;
 const B3_CONFIRMED_CHAT_KEY='b3-confirmed-customer-chat-v1';
+// Server timestamps and Android device time can differ. Keep the first
+// observed order by message key, so WSS snapshots never reorder bubbles.
+const B3_CHAT_ORDER_KEY='b3-visible-chat-sequence-v1';
+const b3ChatVisibleSequences=new Map();
+function stableChatTimeline(interactionId,items){
+ const sorted=items.slice().sort((a,b)=>a.time-b.time||a.order-b.order||a.index-b.index);
+ if(!interactionId)return sorted;
+ let known=b3ChatVisibleSequences.get(interactionId);
+ if(!known){
+  try{
+   const raw=JSON.parse(localStorage.getItem(B3_CHAT_ORDER_KEY)||'{}');
+   const arr=raw?.[interactionId];
+   known=Array.isArray(arr)?arr.filter(x=>typeof x==='string'&&x.length<=90).slice(-200):[];
+  }catch(_){known=[]}
+  b3ChatVisibleSequences.set(interactionId,known);
+ }
+ const seen=new Set(known);
+ let changed=false;
+ // Newly observed messages append after earlier visible ones in verified
+ // history order. Existing chat bubbles never jump when a timestamp differs.
+ for(const item of sorted){
+  if(item.kind==='live'||seen.has(item.key))continue;
+  seen.add(item.key);known.push(item.key);changed=true;
+ }
+ if(changed){
+  if(known.length>200)known.splice(0,known.length-200);
+  try{
+   const raw=JSON.parse(localStorage.getItem(B3_CHAT_ORDER_KEY)||'{}');
+   const entries=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
+   entries[interactionId]=known;
+   const keep=Object.keys(entries).slice(-40);
+   localStorage.setItem(B3_CHAT_ORDER_KEY,JSON.stringify(Object.fromEntries(keep.map(k=>[k,entries[k]]))));
+  }catch(_){/* Chat display must never depend on localStorage access. */}
+ }
+ const sequence=new Map(known.map((key,i)=>[key,i]));
+ return sorted.sort((a,b)=>{
+  const an=sequence.get(a.key),bn=sequence.get(b.key);
+  if(an!==undefined&&bn!==undefined)return an-bn;
+  if(an!==undefined)return -1;
+  if(bn!==undefined)return 1;
+  return a.time-b.time||a.order-b.order||a.index-b.index;
+ });
+}
 let b3ChatInteractionId=null;
 function chatEntry(){
  const api=window.B3OrderAvailability;
@@ -4218,7 +4261,9 @@ async function sendChatTextFromOverlay(){
  if(!chatWritable(entry)||!text||text.length>2000)return;
  const id=entry.interactionId;
  b3ChatBusy=true;
- b3ChatSending.set(id,{text,at:Date.now()});
+ const key=window.B3OrderAvailability.newChatMessageKey();
+ const sentAt=Date.now();
+ b3ChatSending.set(id,{id:key,text,at:sentAt});
  const send=chatOverlay.querySelector('[data-chat-send]');
  if(error)error.textContent='';
  if(send)send.disabled=true;
@@ -4229,14 +4274,14 @@ async function sendChatTextFromOverlay(){
   // a redundant GET before every text message consumed a shared POST slot.
   const latest=chatEntry();
   if(latest?.interactionId!==id||!chatWritable(latest))return;
-  // Never retry automatically. Every new customer message has its own key.
-  const key=window.B3OrderAvailability.newChatMessageKey();
+  // Never retry automatically. The pending bubble keeps the same key
+  // after the HTTP acknowledgement, avoiding a visual reorder.
   const started=performance.now();
   b3FlowTrace('CHAT_SEND_START');
   await window.B3OrderAvailability.sendCustomerChatText(latest,text,key);
   b3FlowTrace('CHAT_SEND_ACK',performance.now()-started);
   const sent=b3ChatSent.get(id)||[];
-  sent.push({id:key,text,at:Date.now()});
+  sent.push({id:key,text,at:sentAt});
   b3ChatSent.set(id,sent.slice(-40));
   saveConfirmedChatMessage(id,sent[sent.length-1]);
   if(chatEntry()?.interactionId===id&&input?.isConnected&&input.value.trim()===text)
@@ -4264,16 +4309,18 @@ function chatTranscript(){
  const activities=Array.isArray(entry.activity)?entry.activity.filter(x=>x&&
    Object.prototype.hasOwnProperty.call(B3_CHAT_ACTIVITY,x.type)&&Number.isFinite(x.at)):[];
  const lines=activities.map((item,i)=>({kind:'system',
-   text:B3_CHAT_ACTIVITY[item.type],time:item.at,order:i}));
+   key:'system:'+item.type+':'+item.at,
+   text:B3_CHAT_ACTIVITY[item.type],time:item.at,order:i,index:i}));
  if(entry.interactionId&&!activities.some(x=>x.type==='created'))
-   lines.push({kind:'system',text:'Esta solicitud fue registrada anteriormente.',
-     time:Number(entry.createdAt)||Date.now(),order:2});
+   lines.push({kind:'system',key:'system:created:'+entry.createdAt,
+     text:'Esta solicitud fue registrada anteriormente.',
+     time:Number(entry.createdAt)||Date.now(),order:2,index:lines.length});
  if(entry.status==='SUBMITTING'&&!entry.interactionId)
-   lines.push({kind:'live',text:'Confirmando el registro de tu solicitud. No se enviará un pedido duplicado.',time:Date.now(),order:100});
+   lines.push({kind:'live',key:'live:submitting',text:'Confirmando el registro de tu solicitud. No se enviará un pedido duplicado.',time:Date.now(),order:100,index:lines.length});
  else if(entry.interactionId&&entry.body?.customer&&entry.messageDelivered!==true)
-   lines.push({kind:'live',text:'La interacción existe. El detalle sigue pendiente de confirmación; continuamos consultando al asesor.',time:Date.now(),order:100});
+   lines.push({kind:'live',key:'live:detail',text:'La interacción existe. El detalle sigue pendiente de confirmación; continuamos consultando al asesor.',time:Date.now(),order:100,index:lines.length});
  else if(['PENDING','ACCEPTED'].includes(entry.status)&&entry.agentDecision!=='ACCEPTED'&&entry.agentDecision!=='REJECTED')
-   lines.push({kind:'live',text:'Esperando la respuesta de la sede. Actualizaremos el chat al recibirla.',time:Date.now(),order:100});
+   lines.push({kind:'live',key:'live:response',text:'Esperando la respuesta de la sede. Actualizaremos el chat al recibirla.',time:Date.now(),order:100,index:lines.length});
  const messages=b3ChatReceived.get(entry.interactionId)||
   (Array.isArray(entry.agentMessages)?entry.agentMessages:[]);
  const seen=new Set();
@@ -4282,22 +4329,22 @@ function chatTranscript(){
    const date=Date.parse(msg.createdAt);
    if(!Number.isFinite(date))continue;
    seen.add(msg.id);
-   lines.push({kind:'advisor',text:msg.text,time:date,order:50});
+   lines.push({kind:'advisor',key:'chat:'+msg.id,text:msg.text,time:date,order:50,index:lines.length});
  }
  const seenCustomer=new Set();
  for(const msg of [...confirmedChatMessages(entry.interactionId),...(b3ChatSent.get(entry.interactionId)||[])]){
   if(seenCustomer.has(msg.id))continue;
   seenCustomer.add(msg.id);
-  lines.push({kind:'customer',text:msg.text,time:msg.at,order:60});
+  lines.push({kind:'customer',key:'chat:'+msg.id,text:msg.text,time:msg.at,order:60,index:lines.length});
  }
  const pending=b3ChatSending.get(entry.interactionId);
- if(pending)lines.push({kind:'sending',text:pending.text,time:pending.at,order:65});
- lines.sort((a,b)=>a.time-b.time||a.order-b.order);
- return lines.slice(-65).map(line=>{
+ if(pending)lines.push({kind:'sending',key:'chat:'+pending.id,text:pending.text,time:pending.at,order:65,index:lines.length});
+ const ordered=stableChatTimeline(entry.interactionId,lines);
+ return ordered.slice(-65).map(line=>{
    const date=new Date(line.time);
    const clock=Number.isFinite(date.getTime())?date.toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'}):'';
    const who=line.kind==='customer'?'Tú':line.kind==='sending'?'Tú · Enviando…':line.kind==='advisor'?'Asesor de la sede':line.kind==='live'?'En proceso':'Pollos B3 · Sistema';
-   return '<div class="b3-chat-line '+(['customer','sending'].includes(line.kind)?'customer':line.kind==='advisor'?'advisor':line.kind==='live'?'live':'system')+(line.kind==='sending'?' b3-chat-pending':'')+'">'+
+   return '<div data-chat-key="'+esc(line.key)+'" class="b3-chat-line '+(['customer','sending'].includes(line.kind)?'customer':line.kind==='advisor'?'advisor':line.kind==='live'?'live':'system')+(line.kind==='sending'?' b3-chat-pending':'')+'">'+
     '<div class="b3-chat-author">'+esc(who)+'<time>'+esc(clock)+'</time></div>'+
     '<p>'+esc(line.text)+'</p></div>';
  }).join('');
@@ -4327,10 +4374,13 @@ function refreshChatTimeline(){
  const history=chatOverlay.querySelector('#b3-chat-history');
  if(!history)return;
  const atBottom=history.scrollHeight-history.scrollTop-history.clientHeight<90;
+ const typing=chatOverlay.querySelector('#b3-chat-input')===document.activeElement;
  const next=chatTranscript();
  if(history.innerHTML!==next){
    history.innerHTML=next;
-   if(atBottom)history.scrollTop=history.scrollHeight;
+   // Stay on the newest reply while typing, but do not interrupt a user
+   // who deliberately scrolls up to read earlier messages.
+   if(atBottom||typing)history.scrollTop=history.scrollHeight;
  }
  const status=chatOverlay.querySelector('#b3-chat-status');
  if(status)status.textContent=chatStatusLine();
@@ -4372,6 +4422,10 @@ function openChatOverlay(id=null){
  if(close)close.focus({preventScroll:true});
  const list=layer.querySelector('#b3-chat-history');
  if(list)list.scrollTop=list.scrollHeight;
+ const input=layer.querySelector('#b3-chat-input');
+ if(input)input.addEventListener('focus',()=>{
+  requestAnimationFrame(()=>{if(chatOverlay===layer&&list)list.scrollTop=list.scrollHeight});
+ });
  const entry=chatEntry();
  syncOrderSocket(window.B3OrderAvailability?.readInteraction?.());
  if(entry?.interactionId)void fetchOrderChatMessages(entry.interactionId,{wsWake:true});
