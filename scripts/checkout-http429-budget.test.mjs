@@ -602,7 +602,7 @@ test('pickup availability is rechecked at actual order submission',()=>{
 })
 
 test('pickup Yape/Plin payment FORM accepts only authenticated signed receipt URL',()=>{
- const globals={window:{}}
+ const globals={window:{},URL}
  vm.runInNewContext(pickupContract,globals)
  const payment=globals.window.B3PickupOrderContract.payment
  const uuid='98bcd8a7-34e7-4b1b-b2a2-fb5e9dc34362'
@@ -626,7 +626,7 @@ test('pickup Yape/Plin payment FORM accepts only authenticated signed receipt UR
 })
 
 test('previously uploaded signed receipt prepares second pickup FORM without another image POST',async()=>{
- const context={window:{}}
+ const context={window:{},URL}
  vm.runInNewContext(pickupContract,context)
  const id='98bcd8a7-34e7-4b1b-b2a2-fb5e9dc34362'
  const storeId='3f3b5b1e-bd53-4c79-8f3d-10572c93400a'
