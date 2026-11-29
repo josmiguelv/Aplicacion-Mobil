@@ -4428,6 +4428,17 @@ const b3ChatStatusInFlight=new Set();
 // An unconfirmed customer message appears immediately but is never shown as
 // delivered until the server replies with a verified messageId.
 const b3ChatSending=new Map();
+window.addEventListener('b3-chat-send-traffic',event=>{
+ if(!chatOverlay)return;
+ const id=chatEntry()?.interactionId;
+ const pending=b3ChatSending.get(id);
+ if(!pending)return;
+ const state=event?.detail?.state;
+ if(state!=='QUEUED'&&state!=='HTTP_START')return;
+ pending.state=state;
+ if(state==='QUEUED')b3FlowTrace('CHAT_SEND_WAIT_BUDGET');
+ refreshChatTimeline();
+});
 async function sendChatTextFromOverlay(){
  if(b3ChatBusy||!chatOverlay)return;
  const input=chatOverlay.querySelector('#b3-chat-input');
@@ -4439,7 +4450,7 @@ async function sendChatTextFromOverlay(){
  b3ChatBusy=true;
  const key=window.B3OrderAvailability.newChatMessageKey();
  const sentAt=Date.now();
- b3ChatSending.set(id,{id:key,text,at:sentAt});
+ b3ChatSending.set(id,{id:key,text,at:sentAt,state:'HTTP_START'});
  const send=chatOverlay.querySelector('[data-chat-send]');
  if(error)error.textContent='';
  if(send)send.disabled=true;
@@ -4514,13 +4525,16 @@ function chatTranscript(){
   lines.push({kind:'customer',key:'chat:'+msg.id,text:msg.text,time:msg.at,order:60,index:lines.length});
  }
  const pending=b3ChatSending.get(entry.interactionId);
- if(pending)lines.push({kind:'sending',key:'chat:'+pending.id,text:pending.text,time:pending.at,order:65,index:lines.length});
+ if(pending)lines.push({kind:'sending',key:'chat:'+pending.id,text:pending.text,time:pending.at,
+  order:65,index:lines.length,queued:pending.state==='QUEUED'});
  const ordered=stableChatTimeline(entry.interactionId,lines);
  return ordered.slice(-65).map(line=>{
    const date=new Date(line.time);
    const clock=Number.isFinite(date.getTime())?date.toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'}):'';
-   const who=line.kind==='customer'?'Tú':line.kind==='sending'?'Tú · Enviando…':line.kind==='advisor'?'Asesor de la sede':line.kind==='live'?'En proceso':'Pollos B3 · Sistema';
-   return '<div data-chat-key="'+esc(line.key)+'" class="b3-chat-line '+(['customer','sending'].includes(line.kind)?'customer':line.kind==='advisor'?'advisor':line.kind==='live'?'live':'system')+(line.kind==='sending'?' b3-chat-pending':'')+'">'+
+   const who=line.kind==='customer'?'Tú':line.kind==='sending'?
+     (line.queued?'Tú · Esperando turno de envío':'Tú · Enviando…'):
+     line.kind==='advisor'?'Asesor de la sede':line.kind==='live'?'En proceso':'Pollos B3 · Sistema';
+   return '<div data-chat-key="'+esc(line.key)+'" class="b3-chat-line '+(['customer','sending'].includes(line.kind)?'customer':line.kind==='advisor'?'advisor':line.kind==='live'?'live':'system')+(line.kind==='sending'?' b3-chat-pending'+(line.queued?' b3-chat-budget-wait':''):'')+'">'+
     '<div class="b3-chat-author">'+esc(who)+'<time>'+esc(clock)+'</time></div>'+
     '<p>'+esc(line.text)+'</p></div>';
  }).join('');
