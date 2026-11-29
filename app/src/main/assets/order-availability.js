@@ -760,11 +760,11 @@
     return data;
   }
   const SERIES_KEY='b3-mobile-rejected-stores-v1';
-  // A rejected interaction is terminal. Dismiss only the local checkout record
-  // after an explicit customer navigation; never cancel/reopen it on the server.
+  // Dismiss the rejected checkout after explicit navigation; the independent
+  // communication-close outbox remains available for retries.
   function dismissRejectedInteraction(interactionId){
     const entry=readInteraction();
-    if(entry?.status!=='REJECTED'||!UUID.test(interactionId)||
+    if((entry?.status!=='REJECTED'&&entry?.paymentConfirmation?.status!=='REJECTED')||!UUID.test(interactionId)||
        entry.interactionId!==interactionId)return false;
     root.localStorage.removeItem(INTERACTION_KEY);
     // A new order is a new consultation, even if the address and store match.
