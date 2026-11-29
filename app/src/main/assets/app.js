@@ -1011,7 +1011,7 @@ window.addEventListener('b3-order-status-event',event=>{
       !chatOverlay&&current?.interactionId===id&&current.status==='ACCEPTED'&&
       current.agentDecision==='ACCEPTED'&&!b3TerminalChatIds.has(id))
      void fetchOrderChatMessages(id,{wsWake:true,realtime,
-       background:!chatOverlay&&!realtime});
+       background:!chatOverlay&&!realtime,chatNotification:!chatOverlay});
    },220));
   }
  }
@@ -4334,15 +4334,15 @@ function openOrderConversation(id){
 }
 // Both the transcript and the send preflight share one authenticated status
 // read per order, avoiding a false "closed" while the initial history loads.
-function readVerifiedChatState(entry,{background=false,wsWake=false}={}){
+function readVerifiedChatState(entry,{background=false,wsWake=false,chatNotification=false}={}){
  const api=window.B3OrderAvailability;
  if(!entry?.interactionId||!api?.readTrackingMessages)
   return Promise.reject(Error('No se puede verificar esta conversación.'));
  // The API coalesces and promotes identical authenticated GETs.
  // A second promise cache masked WebSocket priority upgrades.
- return api.readTrackingMessages(entry,{background,wsWake});
+ return api.readTrackingMessages(entry,{background,wsWake,chatNotification});
 }
-async function fetchOrderChatMessages(id,{background=false,wsWake=false,realtime=false}={}){
+async function fetchOrderChatMessages(id,{background=false,wsWake=false,realtime=false,chatNotification=false}={}){
  const api=window.B3OrderAvailability;
  const entry=chatEntry();
  if(entry?.interactionId!==id)return;
@@ -4359,7 +4359,7 @@ async function fetchOrderChatMessages(id,{background=false,wsWake=false,realtime
  }
  b3ChatStatusInFlight.add(id);
  try{
-  const result=await readVerifiedChatState(entry,{background,wsWake});
+  const result=await readVerifiedChatState(entry,{background,wsWake,chatNotification});
   if(result.available===true){
    b3ChatReceived.set(id,result.messages);
    observeVerifiedAdvisorMessages(entry,result.messages,{realtime});
