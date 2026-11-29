@@ -3003,12 +3003,30 @@ function orders(){
  '<div class="empty-state"><h2>Aún no tienes pedidos</h2><p>Cuando confirmes un pedido podrás consultar aquí su información.</p><button class="primary" data-tab="carta">Ver la carta</button></div>')+'</div>';
 }
 function account(){let rows=[['Mi perfil','user','profile'],['Direcciones guardadas','pin','address'],['Métodos de pago','card','methods'],['Notificaciones','bell','notifications'],['Nuestra Historia','book','history'],['Trabaja con nosotros','store','jobs'],['Privacidad y protección de datos','shield','privacy'],['Sobre la App','info','about']];return `<div class="page acc"><h1>Mi Cuenta</h1><button class="profile-line" data-screen="login">${ic('user',31)}<div><b>${st.registered?esc(st.authProvider==='google'?(st.authDisplayName||st.authGoogleEmail):st.profile.first||'Teléfono registrado'):'Inicia sesión'}</b><small>${st.registered?(st.authProvider==='google'?'Sesión verificada con Google · datos locales':'Teléfono guardado sin verificación de identidad'):'Para acceder a tu historial y datos guardados'}</small></div>${ic('chev')}</button><div class="rows">${rows.map(([label,icon,screen])=>`<button data-screen="${screen}">${ic(icon,20)}<span>${label}</span>${screen==='notifications'&&notificationUnreadCount()?`<b class="b3-account-notification-count">${notificationUnreadCount()}</b>`:''}${ic('chev',17)}</button>`).join('')}</div><h2 class="group-label">Ayuda</h2><div class="rows"><button data-screen="faq">${ic('help',20)}<span>Preguntas frecuentes</span>${ic('chev',17)}</button><button data-screen="claims">${ic('book',20)}<span>Libro de reclamaciones</span>${ic('chev',17)}</button></div>${st.registered?'<button class="logout" data-logout="1">Cerrar sesión</button>':''}</div>`}
-function splash(){return `<div class="splash b3-splash" aria-label="Pollos B3, la pollería más viral de Santa Anita">
-  <div class="b3-splash-halo" aria-hidden="true"></div>
-  <img class="b3-splash-logo" src="images/pollosb3-header-logo.png" alt="Pollos B3">
-  <h1 class="b3-splash-slogan"><span>LA POLLERÍA MÁS VIRAL DE</span><strong>SANTA ANITA</strong></h1>
-  <div class="b3-splash-loading"><span>${splashLoadError?"NO PUDIMOS CARGAR LA CARTA":"PREPARANDO TU CARTA..."}</span>${splashLoadError?'<p role="alert" style="color:white;text-align:center;padding:12px">Revisa tu conexión. La carta no está disponible.</p><button type="button" data-splash-retry="1" style="background:white;color:#a90016;border:0;border-radius:24px;padding:12px 24px;font-weight:700">Reintentar</button>':'<div class="b3-splash-track" role="progressbar" aria-label="Preparando la carta"><i></i></div>'}</div>
-</div>`}
+let b3SplashProgress=1,b3SplashStarted=0,b3SplashFrame=0;
+function updateB3SplashProgress(value){
+ b3SplashProgress=value;
+ const label=document.querySelector('[data-b3-splash-percent]');
+ const bar=document.querySelector('[data-b3-splash-fill]');
+ const progress=document.querySelector('[data-b3-splash-progress]');
+ if(label)label.textContent=String(value).padStart(2,'0')+' %';
+ if(bar)bar.style.width=value+'%';
+ if(progress)progress.setAttribute('aria-valuenow',String(value));
+}
+function tickB3Splash(){
+ if(st.stage!=='splash'||splashLoadError)return;
+ updateB3SplashProgress(Math.min(95,1+Math.floor(94*(performance.now()-b3SplashStarted)/2750)));
+ if(b3SplashProgress<95)b3SplashFrame=requestAnimationFrame(tickB3Splash);
+}
+function splash(){return `<div class="splash b3-splash" style="background:#100b08;display:grid;place-items:center;position:relative;overflow:hidden;padding:0" aria-label="Pollos B3">
+ <div style="position:relative;width:min(100vw,56.28dvh);aspect-ratio:941/1672;max-width:100%;background:#100b08;overflow:hidden">
+  <img src="images/pollosb3-header-logo.png" alt="Pollos B3" style="position:absolute;left:10%;top:23%;width:80%;height:40%;object-fit:contain">
+  <img src="images/b3_splash_background.webp" alt="" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain">
+  <div style="position:absolute;top:83%;left:12%;right:12%;text-align:center;color:#ffdb7a;font-family:system-ui,sans-serif">
+   ${splashLoadError?'<div role="alert" style="background:#100b08;padding:8px;border-radius:12px;color:white;font-size:13px">No pudimos cargar la carta. Revisa tu conexión.<br><button type="button" data-splash-retry="1" style="margin-top:8px;padding:8px 20px;border:0;border-radius:18px;background:#ffba23;color:#100b08;font-weight:700">Reintentar</button></div>':`<div style="font-size:clamp(12px,2.5vw,18px);font-weight:750;letter-spacing:.08em">CARGANDO <span data-b3-splash-percent>${String(b3SplashProgress).padStart(2,'0')} %</span></div><div data-b3-splash-progress role="progressbar" aria-label="Preparando la carta" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${b3SplashProgress}" style="height:4px;margin:8px auto;width:67%;border-radius:8px;background:#3e2910;overflow:hidden"><div data-b3-splash-fill style="height:100%;width:${b3SplashProgress}%;background:#ffba23;border-radius:8px"></div></div><div style="font-size:10px;letter-spacing:.06em;color:#e8cea6">PREPARANDO TU EXPERIENCIA</div>`}
+  </div>
+ </div>
+</div>`;}
 function login(){return `<div class="login"><div class="login-photo">${products.length?img(products[0]):'<img src="images/pollosb3-header-logo.png" alt="Pollos B3" loading="eager">'}</div><div class="login-body"><h1>Bienvenido a <em>Pollos B3</em></h1><p>Tu pollo favorito está a unos toques de distancia.</p><button class="primary" data-screen="signin-phone">${ic('phone')} Continuar con teléfono</button><button class="outline b3-google-btn" data-google-login="1" ${googleSignInPending?'disabled':''}><span class="b3-google-mark" aria-hidden="true">G</span> ${googleSignInPending?'Conectando con Google...':'Continuar con Google'}</button><span class="or">o</span><button class="guest" data-guest="1">Continuar como invitado</button><small class="hint">El teléfono se guarda como dato de contacto sin verificación por SMS. Google permite iniciar sesión con tu cuenta.</small></div></div>`}
 function heading(title,back){return `<div class="screen-heading"><button aria-label="Regresar" data-screen="${back||'app'}">${ic('back')}</button>${title?`<h1>${esc(title)}</h1>`:''}</div>`}
 // Reservation is a request, NOT an automatically accepted commercial order.
@@ -5910,16 +5928,20 @@ async function preloadInitialCatalogImages(){
 }
 async function initializeCatalogAtSplash(){
  if(splashRequestPending||st.stage!=='splash')return;
- splashRequestPending=true;splashLoadError=false;render();
+ splashRequestPending=true;splashLoadError=false;
+ cancelAnimationFrame(b3SplashFrame);b3SplashProgress=1;b3SplashStarted=performance.now();render();
+ b3SplashFrame=requestAnimationFrame(tickB3Splash);
  const started=Date.now();
  try{
   await fetchConfig({strict:true});
   // Start payment image fetch during splash. Slow images never block the storefront.
   void preloadPublishedPaymentImages().catch(error=>console.warn('Payment image prefetch',error?.message||'error'));
-  await Promise.all([preloadInitialCatalogImages(),new Promise(resolve=>setTimeout(resolve,Math.max(0,700-(Date.now()-started))))]);
+  await Promise.all([preloadInitialCatalogImages(),new Promise(resolve=>setTimeout(resolve,Math.max(0,2800-(Date.now()-started))))]);
+  cancelAnimationFrame(b3SplashFrame);updateB3SplashProgress(100);
+  await new Promise(resolve=>setTimeout(resolve,200));
   if(st.stage==='splash')screen(enteredBefore?'app':'login');
  }catch(error){
-  splashLoadError=true;
+  cancelAnimationFrame(b3SplashFrame);splashLoadError=true;
   console.warn('Initial catalog unavailable',error?.message||'error');
   if(st.stage==='splash')render();
  }finally{splashRequestPending=false}
