@@ -9,17 +9,10 @@ const ignore=load('.gitignore');
 const java=load('app/src/main/java/com/integrab2g/pollosb3/MainActivity.java');
 const js=load('app/src/main/assets/app.js');
 
-test('Android reads a single editable B3_API_BASE from root .env',()=>{
- assert.match(gradle,/rootProject\.file\('\.env'\)/);
- assert.match(gradle,/readEnv\(localEnvFile\)/);
- assert.match(gradle,/getProperty\('B3_API_BASE'\)/);
- assert.match(gradle,/new URI\(apiBase\)/);
- assert.match(gradle,/apiUri\.scheme != 'https'/);
- assert.match(gradle,/apiUri\.rawUserInfo != null/);
- assert.match(gradle,/apiUri\.rawQuery != null/);
- assert.match(gradle,/apiUri\.rawFragment != null/);
- assert.match(gradle,/apiUri\.rawPath && apiUri\.rawPath != '\/'/);
- assert.doesNotMatch(gradle,/https:\/\/back-neutral-rogers-switched/,'No embedded endpoint in app/build.gradle');
+test('Android uses a single fixed HTTPS production origin',()=>{
+ assert.match(gradle,/def apiBase = 'https:\/\/integrador\.integra-b2g\.com'/);
+ assert.doesNotMatch(gradle,/getProperty\('B3_API_BASE'\)|findProperty\('B3_API_BASE'\)|getenv\('B3_API_BASE'\)/);
+ assert.equal((gradle.match(/def apiBase\s*=/g)||[]).length,1);
 });
 
 test('both REST and notifications use the exact same configured API origin',()=>{
@@ -32,13 +25,9 @@ test('both REST and notifications use the exact same configured API origin',()=>
  assert.match(js,/getNotificationsApiBase\?\.\(\)/);
 });
 
-test('CI fallback is an HTTPS-only example; local .env is ignored',()=>{
- const values=envExample.split(/\r?\n/).filter(x=>/^B3_API_BASE=/.test(x));
- assert.equal(values.length,1,'One editable endpoint only');
- const url=new URL(values[0].slice('B3_API_BASE='.length));
- assert.equal(url.protocol,'https:');
- assert.equal(url.pathname,'/');
- assert.ok(url.hostname);
+test('local env is ignored and only public Google OAuth ID is configurable',()=>{
+ assert.doesNotMatch(envExample,/^B3_API_BASE=/m);
+ assert.match(envExample,/^B3_GOOGLE_WEB_CLIENT_ID=/m);
  assert.match(ignore,/(?:^|\n)\.env(?:\r?\n|$)/);
  assert.doesNotMatch(ignore,/(?:^|\n)\.env\.example(?:\r?\n|$)/);
 });
