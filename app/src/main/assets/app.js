@@ -240,7 +240,7 @@ function notificationDetailScreen(){
 let publishedRevision=0;
 let catalogRequestFinished=false;
 let publishedPaymentImages={};
-let publishedPaymentWaitMinutes=10;
+let publishedPaymentWaitMinutes=null;
 let publishedOrderAcceptance={enabled:true,minutes:null};
 let publishedPaymentTimeEnabled=true;
 let publishedReminderCount=2;
@@ -397,7 +397,7 @@ function pickupPaymentReady(){
  const e=window.B3OrderAvailability?.readInteraction?.();
  return st.mode==='pickup'&&e?.orderForm?.title==='VALIDACIÓN DE RECOJO'&&
   e.body?.storeId===st.store&&window.B3OrderAvailability.hasOrderApproval(e)&&
-  e.messageDelivered===true&&Date.parse(e.paymentExpiresAt||'')>Date.now();
+  e.messageDelivered===true&&window.B3OrderAvailability.paymentCheckoutAllowed(e);
 }
 function pickupPaymentForm(imageUrl=''){
  if(!pickupPaymentReady())throw Error('La tienda debe aceptar el recojo antes del pago.');
@@ -478,7 +478,7 @@ async function fetchConfig({strict=false}={}){
   publishedPaymentImages=c.paymentImages&&typeof c.paymentImages==='object'?c.paymentImages:{};
   publishedOrderAcceptance={enabled:c.orderAcceptance?.enabled!==false,minutes:Number.isInteger(c.orderAcceptance?.minutes)&&c.orderAcceptance.minutes>0?c.orderAcceptance.minutes:null};
   publishedPaymentTimeEnabled=c.paymentTimeEnabled!==false;
-  publishedPaymentWaitMinutes=Number.isInteger(c.paymentWaitMinutes)&&c.paymentWaitMinutes>0?c.paymentWaitMinutes:10;
+  publishedPaymentWaitMinutes=Number.isSafeInteger(c.paymentWaitMinutes)&&c.paymentWaitMinutes>0?c.paymentWaitMinutes:null;
   publishedReminderCount=Number.isInteger(c.reminderCount)&&c.reminderCount>=0?c.reminderCount:2;
   shops.splice(0,shops.length,...c.stores.map(x=>({...x,addr:x.address,radiusKm:x.radiusKm==null&&x.radius_km==null?null:Number(x.radiusKm??x.radius_km),deliveryFeePen:x.deliveryFeePen,consultOrderAvailability:typeof (x.consultOrderAvailability??x.consult_order_availability)==='boolean'?(x.consultOrderAvailability??x.consult_order_availability):null,reservation_enabled:x.reservationSettings?.enabled===true,reservationPreparationMinutes:x.reservationSettings?.preparationMinutes??null})));
   // Productos: mostrar exclusivamente el catálogo publicado por la API.
@@ -603,8 +603,7 @@ function deliveryQuoteValid(){
     !Number.isFinite(st.quote.quotedAt)||
     (st.quote.quoteOrigin!=='ANDROID_CATALOG_ACCEPTED'&&Date.now()-st.quote.quotedAt>=900000))return false;
  if(st.quote.quoteOrigin==='ANDROID_CATALOG_ACCEPTED'){
-  const deadline=Date.parse(window.B3OrderAvailability?.readInteraction?.()?.paymentExpiresAt||'');
-  if(!Number.isFinite(deadline)||Date.now()>=deadline)return false;
+  if(!window.B3OrderAvailability?.paymentCheckoutAllowed(window.B3OrderAvailability.readInteraction()))return false;
  }
  if(st.quote.quoteOrigin==='ANDROID_CATALOG_ACCEPTED'){
   const entry=window.B3OrderAvailability?.readInteraction?.();
@@ -1243,7 +1242,7 @@ function scheduleAgentDecisionPoll(delay=2000){
  const entry=window.B3OrderAvailability?.readInteraction?.();
  syncOrderSocket(entry);
  if(window.B3OrderAvailability.hasOrderApproval(entry)&&
-    st.stage!=='availability'&&(st.stage!=='chat'||!!entry.paymentExpiresAt))return;
+    st.stage!=='availability'&&(st.stage!=='chat'||!!entry.paymentCheckoutReady))return;
  if(!['PENDING','ACCEPTED','SUBMITTING'].includes(entry?.status))return;
  if(entry.status!=='SUBMITTING'&&!entry.interactionId)return;
  agentDecisionTimer=setTimeout(()=>{agentDecisionTimer=null;void pollAgentDecision()},
@@ -1304,7 +1303,7 @@ async function completeAcceptedQuote(entry){
  // Surface the real validation failure rather than mislabeling it as an API outage.
  let wait;
  try{
-  wait=api.startLocalPaymentWindow(entry,publishedPaymentWaitMinutes);
+  wait=api.startLocalPaymentWindow(entry,publishedPaymentWaitMinutes,publishedPaymentTimeEnabled);
  }catch(error){
   deliveryValidationStep='PLAZO_PAGO_NO_DISPONIBLE';
   throw error;
@@ -1351,7 +1350,7 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
     !['PENDING','ACCEPTED','SUBMITTING'].includes(entry?.status)||
     (entry.status!=='SUBMITTING'&&!entry.interactionId))return;
  if(api.hasOrderApproval(entry)&&
-    st.stage!=='availability'&&(st.stage!=='chat'||!!entry.paymentExpiresAt))return;
+    st.stage!=='availability'&&(st.stage!=='chat'||!!entry.paymentCheckoutReady))return;
  agentDecisionPolling=true;
  let retryMs=2000;
  try{
@@ -1565,7 +1564,7 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
   // jumped straight to 10.5s after only one read.
   if(['PENDING','SUBMITTING'].includes(current?.status)||
      current?.status==='ACCEPTED'&&(current.agentDecision!=='ACCEPTED'||
-      st.stage==='availability'||st.stage==='chat'&&!current.paymentExpiresAt))
+      st.stage==='availability'||st.stage==='chat'&&!current.paymentCheckoutReady))
    scheduleAgentDecisionPoll(retryMs);
  }
 }
@@ -3622,17 +3621,14 @@ function confirmDetails(){
  </div>`;
 }
 function personalCheckoutCountdown(){
- const entry=window.B3OrderAvailability?.readInteraction?.();
- const ms=Date.parse(entry?.paymentExpiresAt||'')-Date.now();
- if(!Number.isFinite(ms))return 'Pendiente de confirmar';
- if(ms<=0)return 'Plazo vencido';
- const seconds=Math.ceil(ms/1000);
+ const c=window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation;
+ if(c?.status!=='SENT'||!Number.isFinite(c.deadline))return '';
+ const seconds=Math.max(0,Math.ceil((c.deadline-Date.now())/1000));
  return String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
 }
 function personalCheckoutTimeHtml(){
- const entry=window.B3OrderAvailability?.readInteraction?.();
- if(!entry?.paymentExpiresAt)return '';
- return `<div class="b3-checkout-clock" role="status">Tiempo disponible para el pago: <strong data-checkout-remaining>${personalCheckoutCountdown()}</strong></div>`;
+ const label=personalCheckoutCountdown();
+ return label?'<div class="b3-checkout-clock" role="status">Tiempo restante de confirmación: <strong data-checkout-remaining>'+label+'</strong></div>':'';
 }
 function prepaymentReview(){
  const entry=window.B3OrderAvailability?.readInteraction?.();
@@ -3712,6 +3708,7 @@ function isPaymentFormReady(){
 }
 function paymentWaiting(){
  const c=window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation;
+ if(c?.status==='EXPIRED')return '<div class="page b3-payment-status-page">'+heading('Confirmación de pago','app')+'<div class="notice" role="status"><h2>No pudimos confirmar tu pago a tiempo</h2><p>Conservamos tu solicitud y el comprobante enviado. Si realizaste una transferencia, comunícate con la sede antes de pagar nuevamente.</p></div><button class="primary full" data-tab="inicio">Volver al inicio</button></div>';
  const cashOrder=/^(?:PAGO (?:AL RECIBIR|DE RESERVA - EFECTIVO)|PAGO RECOJO - EFECTIVO)$/.test(c?.form?.form?.title||'');
  // Distinguish local queued/sending FORM from a real server delivery ACK.
  // Only SENT means the advisor may already have received the FORM.
@@ -3726,7 +3723,7 @@ function paymentWaiting(){
     cashOrder?(formSent?'La sede está revisando tu solicitud. Te avisaremos en cuanto confirme.':'Estamos verificando el envío de tu solicitud a la sede. No se enviará de nuevo automáticamente.'):
     (formSent?'La sede está revisando el comprobante. Te avisaremos en cuanto confirme.':'Estamos verificando la entrega del comprobante a la sede. No se enviará de nuevo automáticamente.'))+'</p>'+
   '<div class="b3-payment-status-note"><span class="b3-payment-status-dot"></span>'+
-  (formSending?'Enviando formulario':formSent?'Esperando confirmación del asesor':'Verificando entrega del formulario')+'</div>'+
+  (formSending?'Enviando formulario':formSent?'Esperando confirmación del asesor':'Verificando entrega del formulario')+'</div>'+personalCheckoutTimeHtml()+
   '</div>'+
   (paymentFormError?'<div class="notice" role="alert">'+esc(paymentFormError)+'</div>':'')+
   '<p class="smallprint" style="text-align:center">'+(cashOrder?'Pagarás en efectivo al recibir tu pedido. Tu solicitud está pendiente de aprobación.':'El comprobante enviado no representa una aprobación. Conservamos tu solicitud mientras esperamos la respuesta real.')+'</p>'+
@@ -4009,6 +4006,7 @@ async function pollPaymentDecision(wsWake=false){
   b3OrderTiming('payment_status',started);
   if(!['ACCEPTED','REJECTED'].includes(result.decision))
    b3FlowTrace('PAYMENT_VERIFY_STILL_PENDING',performance.now()-started);
+  if(result.status==='EXPIRED'){showLocalPaymentExpiry(api.readInteraction());return;}
   if(['ACCEPTED','REJECTED'].includes(result.decision)){
    b3FlowTrace(result.decision==='ACCEPTED'?'PAYMENT_ACCEPT_VERIFIED':'PAYMENT_REJECT_VERIFIED',
     b3ConversationElapsed(entry.interactionId,'paymentFormAck'));
@@ -4089,7 +4087,7 @@ function completeAcceptedPickup(entry){
  if(st.mode!=='pickup'||entry.body?.storeId!==st.store)return;
  const api=window.B3OrderAvailability;
  try{
-  api.startLocalPaymentWindow(entry,publishedPaymentWaitMinutes);
+  api.startLocalPaymentWindow(entry,publishedPaymentWaitMinutes,publishedPaymentTimeEnabled);
   pickupRequestError='';
   if(st.stage==='availability'){screen('payment');b3OrderTiming('pickup_approval_to_payment_screen',transitionStarted)}
  }
@@ -5842,7 +5840,7 @@ window.b3OpenPersonalOrderNotification=(id)=>{
  if(!entry||entry.interactionId!==id)return;
  // The clock is owned by Android and already persisted for this interaction.
  // Opening a push must never ask the Administrator to initiate/check that clock.
- if(entry.paymentExpiresAt&&Date.parse(entry.paymentExpiresAt)<=Date.now()&&!entry.paymentConfirmation){
+ if(entry.paymentConfirmation?.status==='EXPIRED'||(entry.paymentConfirmation?.status==='SENT'&&Number.isFinite(entry.paymentConfirmation.deadline)&&Date.now()>=entry.paymentConfirmation.deadline)){
   showLocalPaymentExpiry(entry);
  }else returnToPersonalCheckout();
 };
@@ -5974,29 +5972,23 @@ setInterval(()=>{
 },1000);
 let lastLocalExpiryInteractionId='';
 function showLocalPaymentExpiry(entry){
- if(!entry?.interactionId||entry.status!=='ACCEPTED'||entry.paymentConfirmation||
-    !Number.isFinite(Date.parse(entry.paymentExpiresAt||''))||
-    Date.now()<Date.parse(entry.paymentExpiresAt))return;
- if(lastLocalExpiryInteractionId===entry.interactionId)return;
+ if(!entry?.interactionId)return;
+ const api=window.B3OrderAvailability;
+ if(entry.paymentConfirmation?.status==='SENT'){
+  if(!api.expirePaymentConfirmation(entry))return;
+  entry=api.readInteraction();
+ }
+ if(entry?.paymentConfirmation?.status!=='EXPIRED'||lastLocalExpiryInteractionId===entry.interactionId)return;
  lastLocalExpiryInteractionId=entry.interactionId;
+ stopAgentDecisionPoll();if(paymentDecisionTimer!==null)clearTimeout(paymentDecisionTimer);paymentDecisionTimer=null;
  closeCancelledTerminal(entry,'PAYMENT_EXPIRED');
- st.quote=null;st.store='';st.pay='';
- deliveryAvailability={status:'ERROR',storeName:'',candidateNames:[],
-  message:'El plazo para pagar terminó. No se enviarán comprobantes fuera de plazo.'};
- save();
- closeChatOverlay();
- if(['payment','paymentInstructions','paymentProofPreview','prepaymentReview','availability'].includes(st.stage))
-  screen('availability');
- else render();
+ closeChatOverlay();screen('paymentWaiting');
 }
 setInterval(()=>{
  const entry=window.B3OrderAvailability?.readInteraction?.();
- const deadline=Date.parse(entry?.paymentExpiresAt||'');
- if(!Number.isFinite(deadline)||entry?.status!=='ACCEPTED')return;
  const label=personalCheckoutCountdown();
  document.querySelectorAll('[data-checkout-remaining]').forEach(node=>{if(node.textContent!==label)node.textContent=label});
- if(Date.now()>=deadline&&!entry.paymentConfirmation)
-  showLocalPaymentExpiry(entry);
+ if(entry?.paymentConfirmation?.status==='EXPIRED'||(entry?.paymentConfirmation?.status==='SENT'&&Number.isFinite(entry.paymentConfirmation.deadline)&&Date.now()>=entry.paymentConfirmation.deadline))showLocalPaymentExpiry(entry);
 },1000);
 document.addEventListener('visibilitychange',()=>{
  if(document.visibilityState!=='visible')return;
