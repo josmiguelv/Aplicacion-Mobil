@@ -4378,8 +4378,13 @@ async function fetchOrderChatMessages(id,{background=false,wsWake=false,realtime
  finally{
   b3ChatStatusInFlight.delete(id);
   if(chatEntry()?.interactionId===id)refreshChatTimeline();
-  if(b3ChatPendingRefresh.delete(id)&&chatOverlay&&chatEntry()?.interactionId===id)
-   void fetchOrderChatMessages(id);
+  if(b3ChatPendingRefresh.delete(id)){
+   const opened=chatOverlay?chatEntry():null;
+   const current=window.B3OrderAvailability?.readInteraction?.();
+   if(opened?.interactionId===id||!chatOverlay&&current?.interactionId===id&&
+      current.agentDecision==='ACCEPTED')
+    void fetchOrderChatMessages(id,{background:!chatOverlay});
+  }
  }
 }
 
@@ -4556,6 +4561,7 @@ function refreshChatTimeline(){
  const status=chatOverlay.querySelector('#b3-chat-status');
  if(status)status.textContent=chatStatusLine();
  const writable=chatWritable(chatEntry());
+ window.B3OrderAvailability?.setChatPriorityActive?.(writable);
  const composer=chatOverlay.querySelector('#b3-chat-composer');
  if(composer)composer.hidden=false;
  const input=chatOverlay.querySelector('#b3-chat-input');
@@ -4598,6 +4604,8 @@ function openChatOverlay(id=null){
   requestAnimationFrame(()=>{if(chatOverlay===layer&&list)list.scrollTop=list.scrollHeight});
  });
  const entry=chatEntry();
+ markChatRepliesSeen(entry?.interactionId);
+ window.B3OrderAvailability?.setChatPriorityActive?.(chatWritable(entry));
  syncOrderSocket(window.B3OrderAvailability?.readInteraction?.());
  if(entry?.interactionId)void fetchOrderChatMessages(entry.interactionId,{wsWake:true});
  // WSS drives replies; sparse fallback recovers missed notifications
@@ -4614,6 +4622,7 @@ function closeChatOverlay(){
  chatOverlay.remove();
  chatOverlay=null;
  b3ChatInteractionId=null;
+ window.B3OrderAvailability?.setChatPriorityActive?.(false);
  if(b3ChatFallbackTimer!==null){clearInterval(b3ChatFallbackTimer);b3ChatFallbackTimer=null}
  for(const [id,timer] of b3ChatEventTimers){clearTimeout(timer);b3ChatEventTimers.delete(id)}
  b3ChatPendingRefresh.clear();
@@ -4898,7 +4907,7 @@ function render(){
   if(pending)deliveredNoticeOrderId=pending.id;
  }
  if(visibleLiveOrder()&&!trackingPollBusy&&trackingPollTimer===null)scheduleLiveTracking(3000);else if(!visibleLiveOrder()&&trackingPollTimer!==null){if(checkoutPrioritizesOrderSubmission())b3FlowTrace('TRACKING_AUTO_PAUSED');clearTimeout(trackingPollTimer);trackingPollTimer=null}if(['PENDING','ACCEPTED','SUBMITTING'].includes(window.B3OrderAvailability?.readInteraction?.()?.status)&&!agentDecisionTimer&&!agentDecisionPolling)scheduleAgentDecisionPoll(1500);if(st.stage==='app'&&st.tab==='inicio'&&!homeLocationPrompted){homeLocationPrompted=true}if(window.AndroidBridge?.setSplash)window.AndroidBridge.setSplash(st.stage==='splash');let html='';if(st.stage==='splash')html=splash();else if(st.stage==='login')html=login();else if(st.stage==='app')html=main();else if(st.stage==='choice')html=choice();else if(st.stage==='scheduleChoice')html=scheduleChoice();else if(st.stage==='reservationPicker')html=reservationPicker();else if(st.stage==='pickupScheduledLocations')html=pickupScheduledLocations();else if(st.stage==='locations')html=locations();else if(st.stage==='localDetail')html=localDetail();else if(st.stage==='orderDetail')html=orderDetail();else if(st.stage==='profile')html=profileScreen();else if(st.stage==='address')html=addressesScreen();else if(st.stage==='addressEdit')html=addressEditScreen();else if(st.stage==='deliveryAddress')html=address();else if(st.stage==='availability')html=availability();else if(st.stage==='detail')html=detail();else if(st.stage==='cart')html=cart();else if(st.stage==='identity')html=identity();else if(st.stage==='phone')html=phone();else if(st.stage==='pickupRequestPending')html=pickupRequestPending();else if(st.stage==='confirmDetails')html=confirmDetails();else if(st.stage==='prepaymentReview')html=prepaymentReview();else if(st.stage==='payment')html=payment();else if(st.stage==='paymentInstructions')html=paymentInstructions();else if(st.stage==='paymentProofPreview')html=paymentProofPreview();else if(st.stage==='paymentWaiting')html=paymentWaiting();else if(st.stage==='paymentOutcome')html=paymentOutcome();else if(st.stage==='summary')html=summary();else if(st.stage==='success')html=success();else if(st.stage==='chat')html=chat();else if(st.stage==='jobs')html=jobsScreen();else if(st.stage==='vacancyDetail')html=vacancyDetail();else if(st.stage==='about')html=about();else if(st.stage==='faq')html=faqScreen();else if(st.stage==='claims')html=complaintsScreen();else if(st.stage==='privacy')html=privacyScreen();else if(st.stage==='notifications')html=notificationsScreen();else if(st.stage==='notificationDetail')html=notificationDetailScreen();else if(st.stage.startsWith('signin-'))html=signin();else html=infoScreen();root.innerHTML=html+(st.stage!=='availability'&&st.stage!=='chat'&&st.stage!=='splash'&&st.stage!=='prepaymentReview'&&st.stage!=='payment'?personalCheckoutBanner():'')+(!['splash','login','app','chat','signin-phone','signin-email'].includes(st.stage)?
-  `<button class="persistent-chat ${st.stage==='availability'?'b3-wait-chat-fab':''}" data-screen="chat" aria-label="Abrir chat flotante y regresar a mi pedido sin perder avances">${ic('chat',23)}</button>`:'')+deliveredNotice()+favoritePrompt()+reviewSheet()+marketingPrompt();if(st.stage==='app'&&st.tab==='inicio')scheduleMarketingPrompt();}
+  `<button class="persistent-chat ${st.stage==='availability'?'b3-wait-chat-fab':''}" data-screen="chat" aria-label="Abrir chat flotante y regresar a mi pedido sin perder avances">${ic('chat',23)}</button>`:'')+deliveredNotice()+favoritePrompt()+reviewSheet()+marketingPrompt();syncChatUnreadButton();if(st.stage==='app'&&st.tab==='inicio')scheduleMarketingPrompt();}
 function v(id){return document.getElementById(id)?.value.trim()||''}
 function checkoutSnapshot(){
  return {store:String(st.store||''),total:Math.round(orderTotal()*100),
