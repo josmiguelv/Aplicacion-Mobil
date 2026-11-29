@@ -282,6 +282,12 @@ function pickupAvailabilityIssue(s,{scheduled=false}={}){
 }
 const pickupAgentStatus=new Map();
 const pickupAgentCheckFailed=new Set();
+const pickupAgentCheckedAt=new Map();
+// The immediate-store picker already performs a strict catalog refresh and
+// an authenticated agent availability GET. Reuse only that recent verified
+// snapshot on selection; checkout submission validates the catalog again.
+const B3_PICKUP_SELECTION_FRESH_MS=30000;
+let pickupAgentCheckedRevision=null;
 let pickupAgentCheckGeneration=0;
 let pickupAgentCheckState='idle'; // idle | loading | ready | error
 let pickupAgentCheckError='';
@@ -292,6 +298,8 @@ async function refreshPickupAgentStatus({reloadConfig=false}={}){
  pickupAgentCheckError='';
  pickupAgentStatus.clear();
  pickupAgentCheckFailed.clear();
+ pickupAgentCheckedAt.clear();
+ pickupAgentCheckedRevision=null;
  if(st.stage==='locations'||fulfillmentModal==='pickup')render();
  try{
   // The published list and opening hours must come from the current Admin
@@ -317,8 +325,12 @@ async function refreshPickupAgentStatus({reloadConfig=false}={}){
   if(generation!==pickupAgentCheckGeneration)return;
   results.forEach(result=>{
    if(result.failed)pickupAgentCheckFailed.add(result.id);
-   else pickupAgentStatus.set(result.id,result.available);
+   else{
+    pickupAgentStatus.set(result.id,result.available);
+    pickupAgentCheckedAt.set(result.id,Date.now());
+   }
   });
+  pickupAgentCheckedRevision=publishedRevision;
   pickupAgentCheckState='ready';
  }catch(error){
   if(generation!==pickupAgentCheckGeneration)return;
@@ -331,6 +343,15 @@ async function refreshPickupAgentStatus({reloadConfig=false}={}){
 }
 function eligibleForPickup(s){return !!s&&s.active===true&&s.pickup_enabled===true&&
  s.hoursConfigured===true&&s.isOpen===true&&pickupAgentStatus.get(String(s.id))===true}
+function recentVerifiedPickupStore(id){
+ const key=String(id),checkedAt=pickupAgentCheckedAt.get(key);
+ const selected=shops.find(s=>String(s.id)===key);
+ return pickupAgentCheckState==='ready'&&st.configReady===true&&
+  pickupAgentCheckedRevision===publishedRevision&&
+  pickupAgentCheckFailed.has(key)===false&&eligibleForPickup(selected)&&
+  Number.isFinite(checkedAt)&&checkedAt>0&&
+  Date.now()>=checkedAt&&Date.now()-checkedAt<=B3_PICKUP_SELECTION_FRESH_MS;
+}
 function pickupPaymentConfigured(s){
  return Array.isArray(s?.paymentMethods?.pickup)&&
   s.paymentMethods.pickup.some(m=>['yape','plin','card','cash'].includes(m));
@@ -1946,16 +1967,37 @@ window.b3NativeLocation=(lat,lng,error)=>{
 async function confirmStore(mode,id,{showDetails=false}={}){
  if(mode!=='pickup')return toast('Para delivery, confirma la dirección y solicita una tarifa de reparto.');
  if(checkoutRefreshPending)return false;
- checkoutRefreshPending=true;pickupSelectingStoreId=String(id);
- checkoutReviewNote='';render();
+ const key=String(id),reuseVerified=recentVerifiedPickupStore(key);
+ checkoutRefreshPending=true;pickupSelectingStoreId=key;
+ checkoutReviewNote='';
+ // The selection after a recent verified list is immediate. Only a stale
+ // or independently selected store should display a new network wait.
+ if(!reuseVerified)render();
  try{
-  // Do not accept a pickup store from a stale home card or cached location list.
-  await fetchConfig({strict:true});
-  const selected=shops.find(x=>String(x.id)===String(id));
-  const agentApi=window.B3OrderAvailability;
-  let agentAvailable=false;
-  try{if(agentApi?.checkAgentAvailability){const result=await agentApi.checkAgentAvailability({appId:APP_ID,storeId:selected?.id});agentAvailable=result?.available===true}}catch(error){console.warn('[B3 pickup selection availability]',error?.name||'error')}
-  pickupAgentStatus.set(String(id),agentAvailable);
+  let selected=shops.find(x=>String(x.id)===key);
+  if(!reuseVerified){
+   // Freshness expired, or the user selected a home/store detail card without
+   // first opening the verified picker. Fail closed on unavailable responses.
+   await fetchConfig({strict:true});
+   selected=shops.find(x=>String(x.id)===key);
+   const agentApi=window.B3OrderAvailability;
+   let agentAvailable=false,verified=false;
+   try{
+    if(selected&&agentApi?.checkAgentAvailability){
+     const result=await agentApi.checkAgentAvailability({appId:APP_ID,storeId:selected.id});
+     agentAvailable=result?.available===true;verified=true;
+    }
+   }catch(error){console.warn('[B3 pickup selection availability]',error?.name||'error')}
+   pickupAgentStatus.set(key,agentAvailable);
+   if(verified){
+    pickupAgentCheckedAt.set(key,Date.now());
+    pickupAgentCheckFailed.delete(key);
+   }else{
+    pickupAgentCheckedAt.delete(key);
+    pickupAgentCheckFailed.add(key);
+   }
+   pickupAgentCheckedRevision=publishedRevision;
+  }
   if(!eligibleForPickup(selected)){
    checkoutReviewNote='Este local está cerrado o dejó de aceptar recojos. Selecciona otro local disponible.';
    if(String(st.store)===String(id)){st.store='';st.pay='';save()}
