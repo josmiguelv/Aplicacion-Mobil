@@ -4136,6 +4136,102 @@ const B3_CHAT_ACTIVITY=Object.freeze({
 });
 const b3ChatSent=new Map();
 const b3ChatReceived=new Map();
+// Track only authenticated advisor message IDs, never guessed socket updates.
+// Persist last-observed and unread IDs per interaction to survive WebView restarts
+// without vibrating twice for the same reply or leaking message content.
+const B3_CHAT_OBSERVED_KEY='b3-chat-observed-advisor-ids-v1';
+const B3_CHAT_UNREAD_KEY='b3-chat-unread-advisor-ids-v1';
+const b3ChatObservedIds=new Map();
+const b3ChatUnreadIds=new Map();
+function chatStoredIds(storageKey,id){
+ try{
+  const all=JSON.parse(localStorage.getItem(storageKey)||'{}');
+  const ids=all?.[id];
+  return Array.isArray(ids)?ids.filter(x=>typeof x==='string'&&/^[0-9a-f-]{36}$/i.test(x)).slice(-80):[];
+ }catch(_){return []}
+}
+function persistChatIds(storageKey,id,ids){
+ try{
+  const raw=JSON.parse(localStorage.getItem(storageKey)||'{}');
+  const records=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
+  if(ids.length)records[id]=ids.slice(-80);else delete records[id];
+  const keep=Object.keys(records).slice(-50);
+  localStorage.setItem(storageKey,JSON.stringify(Object.fromEntries(keep.map(k=>[k,records[k]]))));
+ }catch(_){/* Notifications must not depend on localStorage availability. */}
+}
+function chatUnreadIds(id){
+ if(!id)return [];
+ if(!b3ChatUnreadIds.has(id))b3ChatUnreadIds.set(id,chatStoredIds(B3_CHAT_UNREAD_KEY,id));
+ return b3ChatUnreadIds.get(id);
+}
+function syncChatUnreadButton(){
+ const button=root.querySelector('.persistent-chat');
+ if(!button)return;
+ const current=window.B3OrderAvailability?.readInteraction?.();
+ const count=chatUnreadIds(current?.interactionId).length;
+ const label=count?'Abrir chat. '+count+' mensaje'+(count===1?' nuevo':'s nuevos')+' del asesor':'Abrir chat flotante';
+ button.setAttribute('aria-label',label);
+ let badge=button.querySelector('.b3-chat-unread-count');
+ if(!count){badge?.remove();return}
+ if(!badge){
+  badge=document.createElement('span');
+  badge.className='b3-chat-unread-count';
+  badge.setAttribute('aria-hidden','true');
+  button.appendChild(badge);
+ }
+ badge.textContent=String(Math.min(9,count))+(count>9?'+':'');
+}
+function markChatRepliesSeen(id){
+ if(!id)return;
+ b3ChatUnreadIds.set(id,[]);
+ persistChatIds(B3_CHAT_UNREAD_KEY,id,[]);
+ syncChatUnreadButton();
+}
+function vibrateVerifiedChatReply(){
+ if(document.visibilityState!=='visible')return;
+ try{
+  if(typeof window.AndroidBridge?.vibrateChatReply==='function'){
+   window.AndroidBridge.vibrateChatReply();return;
+  }
+  navigator.vibrate?.(160);
+ }catch(_){}
+}
+function observeVerifiedAdvisorMessages(entry,messages,{realtime=false}={}){
+ if(!entry?.interactionId||entry.agentDecision!=='ACCEPTED'||entry.status!=='ACCEPTED'||
+    !Array.isArray(messages))return;
+ const id=entry.interactionId;
+ const latest=[...new Set(messages.filter(m=>m&&typeof m.id==='string'&&
+  /^[0-9a-f-]{36}$/i.test(m.id)&&typeof m.text==='string').map(m=>m.id))];
+ if(!b3ChatObservedIds.has(id)){
+  const saved=chatStoredIds(B3_CHAT_OBSERVED_KEY,id);
+  const prior=Array.isArray(entry.agentMessages)?
+   entry.agentMessages.filter(m=>m&&typeof m.id==='string').map(m=>m.id):[];
+  b3ChatObservedIds.set(id,[...new Set(saved.length?saved:prior)].slice(-80));
+ }
+ const known=b3ChatObservedIds.get(id),seen=new Set(known);
+ const incoming=latest.filter(messageId=>!seen.has(messageId));
+ if(incoming.length){
+  const combined=[...known,...incoming].slice(-80);
+  b3ChatObservedIds.set(id,combined);
+  persistChatIds(B3_CHAT_OBSERVED_KEY,id,combined);
+  // A first history replay is not an incoming alert, unless WSS delivered
+  // a realtime hint for this interaction. Subsequent verified IDs are new.
+  if(realtime||known.length>0){
+   const open=!!chatOverlay&&chatEntry()?.interactionId===id;
+   if(!open){
+    const unread=chatUnreadIds(id);
+    const existing=new Set(unread);
+    for(const key of incoming)if(!existing.has(key))unread.push(key);
+    if(unread.length>40)unread.splice(0,unread.length-40);
+    persistChatIds(B3_CHAT_UNREAD_KEY,id,unread);
+    syncChatUnreadButton();
+   }
+   // Exactly one vibration for a verified batch, not per socket retry.
+   vibrateVerifiedChatReply();
+   b3FlowTrace('CHAT_AGENT_REPLY_NEW');
+  }
+ }
+}
 const b3ChatPendingRefresh=new Set();
 let b3ChatFallbackTimer=null;
 const B3_CONFIRMED_CHAT_KEY='b3-confirmed-customer-chat-v1';
