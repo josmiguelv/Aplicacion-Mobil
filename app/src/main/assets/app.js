@@ -3640,16 +3640,20 @@ function paymentProofPreview(){
  const form=st.mode==='pickup'?{form:{title:'PAGO RECOJO - '+({yape:'YAPE',plin:'PLIN',card:'TARJETA'}[st.pay]||''),fields:[{variable:'Pedido',value:st.cart.map(x=>product(x.id)?.name+' ×'+x.qty).join(', ')},{variable:'Tienda de recojo',value:shops.find(x=>x.id===st.store)?.name||''},{variable:'Total',value:cash(orderTotal())}]}}:paymentConfirmationForm(),confirmation=window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation;
  const receipt=window.B3OrderAvailability?.readInteraction?.()?.receiptUpload;
  const uploaded=receipt?.status==='UPLOADED'&&typeof receipt?.imageUrl==='string';
- const receiptLabel=uploaded?'Comprobante recibido por el servidor':
+ const receiptLabel=uploaded?'Comprobante recibido por el servidor. Pendiente de revisión por la sede.':
    receiptFileSelected&&receiptPreviewUrl?'Imagen seleccionada: '+(receiptSelectedName||'comprobante')+'. Aún no enviada.':
    'No has seleccionado ningún comprobante.';
+ // A blob: preview from Android's file chooser can become unavailable after
+ // WebView rebuilds. Once uploaded, prefer the signed server receipt URL;
+ // failure to render a thumbnail must not invalidate the HTTP 201 receipt.
+ const previewSrc=uploaded?receipt.imageUrl:receiptPreviewUrl;
  const busyLabel=paymentFormPhase==='upload'?'Subiendo comprobante…':
    paymentFormPhase==='prepare'?'Preparando formulario…':'Enviando formulario…';
  return '<div class="page">'+heading('Confirmar pago','paymentInstructions')+personalCheckoutTimeHtml()+
  '<p class="sub">Adjunta el comprobante JPG/PNG (máximo 4 MB). La sede lo validará después de recibirlo.</p>'+
  (!uploaded?'<div class="b3-receipt-picker"><label for="b3-payment-proof" class="b3-receipt-select">Seleccionar imagen del comprobante</label><input type="file" id="b3-payment-proof" class="b3-receipt-input" accept="image/jpeg,image/png" '+(paymentFormBusy?'disabled':'')+'></div>':'')+
  '<div class="b3-receipt-selection" role="status" aria-live="polite">'+esc(receiptLabel)+'</div>'+
- (receiptPreviewUrl?'<img src="'+esc(receiptPreviewUrl)+'" alt="Vista previa de la imagen seleccionada, no confirmada por la sede" style="display:block;max-height:300px;max-width:100%;margin:12px auto;object-fit:contain">':'')+
+ (previewSrc?'<div class="b3-receipt-preview"><img data-b3-receipt-preview="1" src="'+esc(previewSrc)+'" alt="Vista previa del comprobante, pendiente de validación del pago por la sede" referrerpolicy="no-referrer" style="display:block;max-height:300px;max-width:100%;margin:12px auto;object-fit:contain"><p data-b3-receipt-fallback="1" class="b3-receipt-preview-fallback" style="display:none">'+(uploaded?'No se pudo mostrar la imagen aquí, pero el servidor confirmó que recibió el comprobante.':'No se pudo mostrar la imagen. Puedes elegir otra desde la galería.')+'</p></div>':'')+
  '<div class="summary-card"><h2>'+esc(form.form.title)+'</h2>'+
  form.form.fields.map(f=>'<p>'+esc(f.variable)+': <b>'+esc(f.value)+'</b></p>').join('')+'</div>'+
  (paymentFormError?'<div class="notice" role="alert">'+esc(paymentFormError)+'</div>':'')+
@@ -4961,6 +4965,15 @@ async function validateCartPromotionsBeforeRequest(){
 }
 function addToCart(id,qty=1){let p=product(id);if(!p||promotionNotPurchasable(p))return false;if(activePersonalCheckout()){const draft=nextCartDraft();let found=draft.find(x=>x.id===id);if(found)found.qty=Math.min(99,found.qty+qty);else draft.push({id,qty:Math.min(99,qty)});saveNextCartDraft(draft)}else{let found=st.cart.find(x=>x.id===id);if(found)found.qty+=qty;else st.cart.push({id,qty});invalidateDeliverySelection();save()}vibrateCartAddition();toast('Producto agregado',{kind:'cart',quantity:qty});return true}
 
+// WebView may lose a blob: thumbnail while the native receipt was already
+// uploaded. Hide broken-image artifacts without changing the verified state.
+root.addEventListener('error',event=>{
+ const image=event.target;
+ if(image?.tagName!=='IMG'||image.getAttribute('data-b3-receipt-preview')!=='1')return;
+ image.style.display='none';
+ const notice=image.parentElement?.querySelector('[data-b3-receipt-fallback]');
+ if(notice)notice.style.display='block';
+},true);
 root.addEventListener('click',async e=>{
  const chatButton=e.target.closest('[data-order-chat]');
  if(chatButton){openOrderConversation(chatButton.dataset.orderChat);return}
