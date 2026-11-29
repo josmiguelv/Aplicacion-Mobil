@@ -509,8 +509,8 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void setSplash(final boolean splash) {
             runOnUiThread(() -> {
-                getWindow().setStatusBarColor(splash ? Color.rgb(9, 0, 1) : Color.WHITE);
-                getWindow().setNavigationBarColor(splash ? Color.rgb(9, 0, 1) : Color.WHITE);
+                getWindow().setStatusBarColor(splash ? Color.rgb(16, 11, 8) : Color.WHITE);
+                getWindow().setNavigationBarColor(splash ? Color.rgb(16, 11, 8) : Color.WHITE);
                 getWindow().getDecorView().setSystemUiVisibility(
                     splash ? 0 : (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
                 );
@@ -1499,7 +1499,7 @@ public class MainActivity extends Activity {
         }
         if(marketingEnabled())FirebaseMessaging.getInstance().subscribeToTopic(MARKETING_TOPIC);
         web = new WebView(this);
-        web.setBackgroundColor(Color.rgb(9, 0, 1));
+        web.setBackgroundColor(Color.rgb(16, 11, 8));
         assetLoader = new WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
                 .build();
