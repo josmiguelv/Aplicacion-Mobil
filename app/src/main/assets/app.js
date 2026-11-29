@@ -3743,6 +3743,11 @@ function isPaymentFormReady(){
 function brandedWaitIcon(kind='store'){
  return '<span style="position:relative;display:grid;place-items:center;width:100%;height:100%;border-radius:50%;background:radial-gradient(circle,#fff 45%,#fff1d3 100%);box-shadow:0 0 18px #ffba2340"><img src="images/pollosb3-header-logo.png" alt="" style="width:76%;height:76%;object-fit:contain"><span style="position:absolute;right:-5px;bottom:-3px;display:grid;place-items:center;width:27px;height:27px;border-radius:50%;background:#c8461b;color:white;box-shadow:0 3px 9px #c8461b44">'+ic(kind,15)+'</span></span>';
 }
+function b3PaymentArtwork(approved=false){
+ const file=approved?'b3_payment_confirmed.webp':'b3_wait_payment.webp';
+ const alt=approved?'Pollos B3 · Pago confirmado':'Pollos B3 · Esperando confirmación de pago';
+ return '<div style="width:min(72vw,240px);margin:12px auto 18px;display:grid;place-items:center"><img src="images/'+file+'" alt="'+alt+'" width="720" height="720" style="display:block;width:100%;height:auto;object-fit:contain" onerror="this.onerror=null;this.src=\'images/pollosb3-header-logo.png\'"></div>';
+}
 function paymentWaiting(){
  const c=window.B3OrderAvailability?.readInteraction?.()?.paymentConfirmation;
  if(c?.status==='EXPIRED')return '<div class="page b3-payment-status-page">'+heading('Confirmación de pago','app')+'<div class="notice" role="status"><h2>No pudimos confirmar tu pago a tiempo</h2><p>Conservamos tu solicitud y el comprobante enviado. Si realizaste una transferencia, comunícate con la sede antes de pagar nuevamente.</p></div><button class="primary full" data-tab="inicio">Volver al inicio</button></div>';
@@ -3753,7 +3758,7 @@ function paymentWaiting(){
  const formSent=c?.status==='SENT';
  return '<div class="page b3-payment-status-page">'+heading(cashOrder?'Confirmación del pedido':'Confirmación de pago','app')+
   '<div class="b3-payment-status-main" role="status" aria-live="polite">'+
-  '<div class="b3-payment-status-anim" aria-hidden="true"><div class="b3-payment-status-ring"></div><div class="b3-payment-status-center">'+brandedWaitIcon(cashOrder?'store':'card')+'</div><span class="b3-payment-status-orbit"></span></div>'+
+  (cashOrder?'<div style="width:min(72vw,240px);margin:12px auto 18px"><img src="images/b3_wait_first_form.webp" alt="Esperando confirmación del pedido" style="display:block;width:100%;height:auto;object-fit:contain"></div>':b3PaymentArtwork())+
   '<div class="b3-payment-status-eyebrow">POLLOS B3 · VALIDACIÓN</div>'+
   '<h2>'+(formSending?'Estamos enviando tu formulario a la sede':cashOrder?'Estamos confirmando tu pedido':'Estamos verificando tu pago')+'</h2>'+
   '<p>'+(formSending?'Estamos transmitiendo tu solicitud. Todavía no tenemos confirmación de entrega del formulario.':
@@ -3884,9 +3889,10 @@ function paymentOutcome(){
   const prep=rawPrep!==null&&rawPrep!==undefined&&rawPrep!==''?Number(rawPrep):NaN;
   const validPrep=Number.isInteger(prep)&&prep>0&&prep<=240;
   const accepted=status==='ACCEPTED';
+  const pickupCash=/^(?:PAGO (?:AL RECIBIR|DE RESERVA - EFECTIVO)|PAGO RECOJO - EFECTIVO)$/.test(pickupEntry.paymentConfirmation?.form?.form?.title||'')||pickupEntry.body?.paymentMethod==='cash';
   return '<div class="page b3-payment-status-page">'+heading('Confirmación de recojo','app')+
    '<div class="b3-payment-status-main '+(accepted?'b3-payment-status-approved':'b3-payment-status-rejected')+'" role="status">'+
-   '<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic(accepted?'check':'info',43)+'</div>'+
+   (accepted&&!pickupCash?b3PaymentArtwork(true):'<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic(accepted?'check':'info',43)+'</div>')+
    '<div class="b3-payment-status-eyebrow">POLLOS B3 · PIDE Y RETIRA</div>'+
    '<h2>'+(accepted?'¡Pedido confirmado!':'Pedido no confirmado')+'</h2>'+
    '<p>'+(accepted?'La sede confirmó tu pedido para recojo.':'La sede no confirmó el pago. Comunícate con ella antes de intentarlo nuevamente.')+'</p>'+
@@ -3920,7 +3926,7 @@ function paymentOutcome(){
   if(match){const [,d,m,y,h,min,period]=match;const hour=Number(h)%12+(period==='p'?12:0);try{when=window.B3ReservationForms.schedule(y+'-'+m+'-'+d+'T'+String(hour).padStart(2,'0')+':'+min)}catch{}}
   return '<div class="page b3-payment-status-page">'+heading('Confirmación del pedido','app')+
    '<div class="b3-payment-status-main b3-payment-status-approved" role="status">'+
-   '<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic('check',43)+'</div>'+
+   (!cashOrder?b3PaymentArtwork(true):'<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic('check',43)+'</div>')+
    '<div class="b3-payment-status-eyebrow">POLLOS B3 · TU PEDIDO</div><h2>¡Pedido confirmado!</h2>'+
    '<p>Tu reserva ha sido registrada correctamente.</p><div class="b3-payment-status-note">'+
    (when?'<span class="b3-payment-prep-label">Fecha de entrega</span><strong>'+esc(when.date)+'</strong><span class="b3-payment-prep-label">Horario programado de entrega</span><strong>'+esc(when.interval)+'</strong>':'<span>Horario solicitado: '+esc(dateField||'Consulta con la sede')+'</span>')+
@@ -3930,7 +3936,7 @@ function paymentOutcome(){
  const minutes=approved?publishedPreparationTime(currentEntry?.body?.storeId):null;
  return '<div class="page b3-payment-status-page">'+heading(cashOrder?'Confirmación del pedido':approved?'Pago confirmado':'Validación del pago','app')+
  '<div class="b3-payment-status-main '+(approved?'b3-payment-status-approved':'b3-payment-status-rejected')+'" role="status">'+
- '<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic(approved?'check':'info',43)+'</div>'+
+ (approved&&!cashOrder?b3PaymentArtwork(true):'<div class="b3-payment-status-result-icon" aria-hidden="true">'+ic(approved?'check':'info',43)+'</div>')+
  '<div class="b3-payment-status-eyebrow">POLLOS B3 · TU PEDIDO</div>'+
  '<h2>'+(approved?(cashOrder?'¡Pedido confirmado!':'¡Pago confirmado!'):(cashOrder?'Pedido no confirmado':'El pago no fue aprobado'))+'</h2>'+
  '<p>'+(approved?(cashOrder?'La sede confirmó tu pedido. Pagarás en efectivo al recibirlo.':'Tu comprobante fue aprobado por la sede. <strong>Tu pedido ya está listo para ser atendido.</strong>'):
