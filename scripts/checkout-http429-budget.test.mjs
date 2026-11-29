@@ -526,3 +526,76 @@ test('receipt picker shows stable selected filename, upload phase and retryable 
  assert.match(java,/stage=RECEIPT_READ_DONE elapsedMs=/)
  assert.match(java,/throw new IllegalArgumentException\("Proof unreadable",error\)/)
 })
+
+function pickupSelectionHarness({ageMs=1000,agentAnswer=true}={}){
+ const startFresh=app.indexOf('function recentVerifiedPickupStore(id){')
+ const endFresh=app.indexOf('function pickupPaymentConfigured(s){',startFresh)
+ const startChoose=app.indexOf('async function confirmStore(mode,id,{showDetails=false}={}){')
+ const endChoose=app.indexOf('\nconst save=()=>',startChoose)
+ assert.ok(startFresh>0&&endFresh>startFresh&&startChoose>0&&endChoose>startChoose)
+ const store={id:'21e5116d-9ac8-49d8-87d7-21fdc186e195',active:true,
+  pickup_enabled:true,hoursConfigured:true,isOpen:true,name:'Nogales'}
+ const now=200000,checks={catalog:0,agent:0,renders:0,screens:[]}
+ const ctx={
+  Date:{now:()=>now},B3_PICKUP_SELECTION_FRESH_MS:30000,
+  pickupAgentCheckState:'ready',pickupAgentCheckedRevision:5,publishedRevision:5,
+  pickupAgentStatus:new Map([[store.id,true]]),
+  pickupAgentCheckedAt:new Map([[store.id,now-ageMs]]),pickupAgentCheckFailed:new Set(),
+  st:{configReady:true,mode:'pickup',store:'',pay:'',cash:''},
+  shops:[store],checkoutRefreshPending:false,pickupSelectingStoreId:'',
+  checkoutPending:true,checkoutReviewNote:'',fulfillmentModal:null,
+  window:{B3OrderAvailability:{checkAgentAvailability:async()=>{
+   checks.agent++;return {available:agentAnswer}
+  }}},
+  APP_ID:'com.integrab2g.pollosb3',
+  render:()=>{checks.renders++},
+  fetchConfig:async()=>{checks.catalog++},
+  eligibleForPickup:s=>!!s&&s.active===true&&s.pickup_enabled===true&&
+   s.hoursConfigured===true&&s.isOpen===true&&ctx.pickupAgentStatus.get(String(s.id))===true,
+  save:()=>{},checkoutCartIssue:()=>'',screen:n=>checks.screens.push(n),
+  toast:()=>{},console:{warn:()=>{}}
+ }
+ vm.runInNewContext(app.slice(startFresh,endFresh)+app.slice(startChoose,endChoose)+
+  '\nthis.selectPickup=confirmStore;',ctx)
+ return {ctx,checks,select:()=>ctx.selectPickup('pickup',store.id)}
+}
+
+test('fresh pickup store selection reuses already verified availability without duplicate GET',async()=>{
+ const h=pickupSelectionHarness()
+ const ok=await h.select()
+ assert.equal(ok,true)
+ assert.deepEqual(h.checks.screens,['identity'])
+ assert.equal(h.checks.catalog,0,'do not refetch catalog immediately after picker')
+ assert.equal(h.checks.agent,0,'do not call agent availability twice')
+ assert.equal(h.checks.renders,1,'no intervening checking spinner')
+ assert.equal(h.ctx.st.store,'21e5116d-9ac8-49d8-87d7-21fdc186e195')
+})
+
+test('stale pickup store must revalidate before proceeding',async()=>{
+ const h=pickupSelectionHarness({ageMs:31000})
+ const ok=await h.select()
+ assert.equal(ok,true)
+ assert.equal(h.checks.catalog,1)
+ assert.equal(h.checks.agent,1)
+ assert.deepEqual(h.checks.screens,['identity'])
+ assert.equal(h.ctx.pickupAgentCheckedRevision,5)
+ assert.ok(h.ctx.pickupAgentCheckedAt.get(h.ctx.st.store)>0)
+})
+
+test('pickup store rejected by fresh API cannot be selected',async()=>{
+ const h=pickupSelectionHarness({ageMs:31000,agentAnswer:false})
+ const ok=await h.select()
+ assert.equal(ok,false)
+ assert.equal(h.checks.agent,1)
+ assert.equal(h.ctx.st.store,'')
+ assert.deepEqual(h.checks.screens,['locations'])
+ assert.match(h.ctx.checkoutReviewNote,/cerrado o dejó de aceptar recojos/)
+})
+
+test('pickup availability is rechecked at actual order submission',()=>{
+ const section=app.slice(app.indexOf('async function submitPickupRequest(){'),
+  app.indexOf('function completeAcceptedPickup('))
+ assert.match(section,/await fetchConfig\(\{strict:true\}\)/)
+ assert.match(section,/pickupAvailabilityIssue\(selected,/)
+ assert.match(section,/await api\.createInteraction\(entry\)/)
+})
