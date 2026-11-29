@@ -449,3 +449,80 @@ test('chat keeps newest messages next to fixed composer with familiar sender ali
  assert.match(css,/\.b3-chat-history \.b3-chat-line\.customer\{\s*align-self:flex-end/)
  assert.match(css,/\.b3-chat-history \.b3-chat-line\.advisor\{\s*align-self:flex-start/)
 })
+
+function receiptUploadHarness(responder){
+ const begin=src.indexOf('  async function uploadPaymentReceipt(entry) {')
+ const end=src.indexOf('  // A second FORM is independent',begin)
+ assert.ok(begin>0&&end>begin)
+ const id='8bc7671e-6106-44af-96f2-a4dd6efb1f55'
+ const receiptId='df388c34-53b4-4554-9aac-4f4149839970'
+ const entry={interactionId:id,idempotencyKey:receiptId,status:'ACCEPTED',agentDecision:'ACCEPTED',
+  paymentExpiresAt:new Date(Date.now()+180000).toISOString(),
+  body:{appId:'com.integrab2g.pollosb3',storeId:'de1da37d-a9b3-4ed5-9220-34dc20c97d5b'}}
+ const trace=[]
+ const ctx={URL,Date,UUID:/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+  readInteraction:()=>entry,uuid:()=>id,persistInteraction:()=>{},
+  traceOrder:(stage,elapsed)=>trace.push({stage,elapsed}),
+  nativeRequest:responder,responseError:(r,context)=>{
+   const error=Error(context+' (HTTP '+(Number(r?.status)||'sin respuesta')+')')
+   error.httpStatus=Number(r?.status)||0;return error
+  }}
+ vm.runInNewContext(src.slice(begin,end)+'\nthis.upload=uploadPaymentReceipt;',ctx)
+ return {entry,upload:()=>ctx.upload(entry),trace}
+}
+
+test('receipt local rejection remains retryable and does not get stuck as UNCERTAIN',async()=>{
+ const id='ca1211ae-37b2-46f3-a0ea-2ef3f8dad23a'
+ const signature='a'.repeat(64)
+ let attempt=0
+ const h=receiptUploadHarness(async()=>{
+  if(++attempt===1)return {error:'LOCAL_CONTRACT_REJECTED'}
+  return {status:201,data:{imageId:id,imageUrl:'https://b3.example.org/api/v1/mobile/payment-receipts/images/'+id+'?s='+signature}}
+ })
+ await assert.rejects(h.upload(),/Android no pudo acceder al archivo elegido/)
+ assert.equal(h.entry.receiptUpload.status,'PREPARED','native rejection never reached server')
+ assert.ok(h.trace.some(x=>x.stage==='FORM2_RECEIPT_NATIVE_REJECT'))
+ const result=await h.upload()
+ assert.equal(result.status,'UPLOADED')
+ assert.equal(result.imageId,id)
+ assert.equal(attempt,2,'retry only on explicit customer action')
+})
+
+test('receipt server 4xx rejection is retryable but 503 is uncertain',async()=>{
+ for(const status of [400,403,409,413,415,429]){
+  const h=receiptUploadHarness(async()=>({status,data:{error:'Rejected'}}))
+  await assert.rejects(h.upload(),new RegExp('HTTP '+status))
+  assert.equal(h.entry.receiptUpload.status,'PREPARED','HTTP '+status+' must not lock uploader')
+ }
+ const uncertain=receiptUploadHarness(async()=>({status:503,data:{error:'Unavailable'}}))
+ await assert.rejects(uncertain.upload(),/No vuelvas a enviarlo automáticamente/)
+ assert.equal(uncertain.entry.receiptUpload.status,'UNCERTAIN')
+ await assert.rejects(uncertain.upload(),/No se confirmó la carga anterior/)
+})
+
+test('successful unsigned receipt response never advances second FORM',async()=>{
+ const id='ca1211ae-37b2-46f3-a0ea-2ef3f8dad23a'
+ const h=receiptUploadHarness(async()=>({status:201,data:{imageId:id,
+  imageUrl:'https://b3.example.org/api/v1/mobile/payment-receipts/images/'+id}}))
+ await assert.rejects(h.upload(),/No se pudo confirmar la recepción/)
+ assert.equal(h.entry.receiptUpload.status,'UNCERTAIN')
+})
+
+test('receipt picker shows stable selected filename, upload phase and retryable native errors',()=>{
+ const preview=app.slice(app.indexOf('function paymentProofPreview(){'),
+  app.indexOf('function isPaymentFormReady(){'))
+ assert.ok(preview.includes('receiptSelectedName'))
+ assert.ok(preview.includes('Imagen seleccionada: '))
+ assert.ok(preview.includes('Subiendo comprobante'))
+ assert.ok(preview.includes('Comprobante recibido por el servidor'))
+ assert.ok(preview.includes('b3-receipt-input'))
+ assert.ok(app.includes('receiptSelectedName=String(file.name'))
+ assert.ok(app.includes("paymentFormPhase=st.pay==='cash'?'prepare':'upload'"))
+ const css=readFileSync(new URL('../app/src/main/assets/styles.css',import.meta.url),'utf8')
+ assert.match(css,/\.b3-receipt-input\{position:absolute/)
+ assert.match(java,/stage=UPLOAD_LOCAL_REJECT reason=/)
+ assert.match(java,/stage=RECEIPT_READ_START/)
+ assert.match(java,/stage=PICKER_CANCELLED/)
+ assert.match(java,/stage=RECEIPT_READ_DONE elapsedMs=/)
+ assert.match(java,/throw new IllegalArgumentException\("Proof unreadable",error\)/)
+})
