@@ -704,9 +704,8 @@
     // The Administrator returns only verified OUTBOUND conversation messages.
     // Never replace a verified snapshot after a transient history-read outage.
     if(data.messagesAvailable===true)
-      entry.agentMessages=data.agentMessages.slice(-40).map(m=>({
-        id:m.id,text:m.text,createdAt:m.createdAt
-      }));
+      entry.agentMessages=data.agentMessages.slice(-40).map(m=>
+        window.B3ChatImageContract.projectAgentMessage(m));
     // A verified terminal canonical conversation with no commercial decision
     // is a rejection, not an endlessly pending interaction. Require a readable
     // agent-message snapshot: a transient history outage cannot reject an order.
@@ -814,9 +813,8 @@
       throw Error('La respuesta de seguimiento no corresponde a este pedido.');
     if(data.messagesAvailable!==true)
       return {available:false,messages:[],conversationState:data.conversationState};
-    return {available:true,messages:data.agentMessages.map(m=>({
-      id:m.id,text:m.text,createdAt:m.createdAt
-    })),conversationState:data.conversationState};
+    return {available:true,messages:data.agentMessages.map(m=>
+      window.B3ChatImageContract.projectAgentMessage(m)),conversationState:data.conversationState};
   }
   async function uploadPaymentReceipt(entry) {
     if(!entry||entry.status!=='ACCEPTED'||entry.agentDecision!=='ACCEPTED'||
