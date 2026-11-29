@@ -233,7 +233,7 @@
       if(['INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation)){
         const current=readInteraction();
         if(!current||current.interactionId!==action.interactionId||
-           Date.parse(current.paymentExpiresAt||'')<=Date.now()){
+           !paymentCheckoutAllowed(current)){
           traceTraffic(action,'PAYMENT_EXPIRED',recentInteractionCalls().length,
             Date.now()-budgetStart);
           throw Error('El plazo de pago terminó durante la espera. No se enviará el comprobante.');
@@ -454,7 +454,7 @@
        current.idempotencyKey!==entry.idempotencyKey)return entry;
     for(const key of ['messageDelivered','orderFormAcknowledgedAt','orderAcceptanceDeadline','orderAcceptanceExpired','messageIdempotencyKey','messageRetryAt',
       'message429Attempts','messageDeliveryUncertain','messageDeliveryBlocked','paymentConfirmation','receiptUpload',
-      'paymentStartedAt','paymentExpiresAt','paymentDurationMinutes','paymentClockSource','personalPushRegistered']){
+      'paymentStartedAt','paymentExpiresAt','paymentDurationMinutes','paymentClockSource','paymentCheckoutReady','paymentConfirmationRequired','paymentConfirmationMinutes','personalPushRegistered']){
       if(Object.prototype.hasOwnProperty.call(current,key))entry[key]=current[key];
       else delete entry[key];
     }
@@ -933,42 +933,35 @@
   // Android owns the checkout clock. Use the timestamp of the verified
   // outbound acceptance message, never a fresh timestamp on every render/retry.
   // This is a local client deadline, not a server-authoritative expiry.
-  function startLocalPaymentWindow(entry,minutes){
-    if(!hasOrderApproval(entry)||
-       !UUID.test(entry.interactionId)||(entry.orderApprovalSource!=='PUBLISHED_POLICY'&&!UUID.test(entry.agentMessageId))||
-       !Number.isInteger(minutes)||minutes<5||minutes>30)
-      throw Error('No hay aceptación verificada o plazo configurado válido.');
+  function startLocalPaymentWindow(entry,minutes,enabled=true){
     const latest=readInteraction();
-    if(!latest||latest.interactionId!==entry.interactionId||
-       latest.idempotencyKey!==entry.idempotencyKey||
-       !hasOrderApproval(latest)||
-       latest.agentMessageId!==entry.agentMessageId)
-      throw Error('La confirmación del asesor cambió; revisa la solicitud.');
-    const oldDeadline=Date.parse(latest.paymentExpiresAt||'');
-    if(Number.isFinite(oldDeadline)){
-      if(oldDeadline<=Date.now())throw Error('El plazo para pagar ya terminó.');
-      entry.paymentExpiresAt=latest.paymentExpiresAt;
-      return {status:'PAYMENT_PENDING',expiresAt:latest.paymentExpiresAt};
+    if(!hasOrderApproval(entry)||!latest||latest.interactionId!==entry.interactionId||
+       latest.idempotencyKey!==entry.idempotencyKey||!hasOrderApproval(latest))
+      throw Error('La solicitud no permite habilitar el pago.');
+    if(enabled!==false&&(!Number.isSafeInteger(minutes)||minutes<=0||!Number.isFinite(new Date(Date.now()+minutes*60000).getTime())))
+      throw Error('El plazo de confirmación del pago no está publicado correctamente.');
+    if(latest.paymentCheckoutReady!==true){
+      latest.paymentCheckoutReady=true;
+      latest.paymentConfirmationRequired=enabled!==false;
+      latest.paymentConfirmationMinutes=enabled!==false?minutes:null;
+      // No deadline while the customer selects a method or uploads a receipt.
+      delete latest.paymentExpiresAt;delete latest.paymentStartedAt;
+      persistInteraction(latest);
     }
-    const accepted=Array.isArray(latest.agentMessages)?
-      latest.agentMessages.find(m=>m.id===latest.agentMessageId):null;
-    const verifiedAt=Date.parse(accepted?.createdAt||'');
-    const startedAt=Number.isFinite(verifiedAt)&&verifiedAt<=Date.now()+120000?
-      verifiedAt:Date.now();
-    const expiresAt=new Date(startedAt+minutes*60000).toISOString();
-    if(Date.parse(expiresAt)<=Date.now())
-      throw Error('El plazo para pagar ya terminó.');
-    latest.paymentStartedAt=new Date(startedAt).toISOString();
-    latest.paymentExpiresAt=expiresAt;
-    latest.paymentDurationMinutes=minutes;
-    latest.paymentClockSource='ANDROID_LOCAL';
-    persistInteraction(latest);
-    entry.paymentStartedAt=latest.paymentStartedAt;
-    entry.paymentExpiresAt=expiresAt;
-    entry.paymentDurationMinutes=minutes;
-    entry.paymentClockSource='ANDROID_LOCAL';
-    recordActivity(latest,'payment_window');
-    return {status:'PAYMENT_PENDING',expiresAt};
+    Object.assign(entry,latest);
+    return {status:'PAYMENT_PENDING'};
+  }
+  function paymentCheckoutAllowed(entry){
+    return hasOrderApproval(entry)&&entry.paymentCheckoutReady===true&&
+      !['CANCELLED','EXPIRED'].includes(entry.status)&&
+      !isCommunicationCloseConfirmed(entry.interactionId);
+  }
+  function expirePaymentConfirmation(entry){
+    const latest=readInteraction(),c=latest?.paymentConfirmation;
+    if(!latest||latest.interactionId!==entry?.interactionId||latest.idempotencyKey!==entry.idempotencyKey||
+       c?.status!=='SENT'||!Number.isFinite(c.deadline)||Date.now()<c.deadline)return false;
+    queueCommunicationClose(latest,'CLIENT_CANCELLED');
+    c.status='EXPIRED';latest.status='EXPIRED';persistInteraction(latest);return true;
   }
   // Read-only verified OUTBOUND conversation messages for delivery follow-up.
   // This does not reinterpret the first order approval or mutate the payment.
@@ -997,9 +990,7 @@
        {operationalConversationStatus:data.operationalConversationStatus}:{})}};
   }
   async function uploadPaymentReceipt(entry) {
-    if(!hasOrderApproval(entry)||
-       !UUID.test(entry.interactionId)||!entry.paymentExpiresAt||
-       Date.parse(entry.paymentExpiresAt)<=Date.now())
+    if(!paymentCheckoutAllowed(entry)||!UUID.test(entry.interactionId))
       throw Error('Este pedido ya no tiene un plazo activo para enviar comprobantes.');
     if(entry.receiptUpload?.status==='UPLOADED'&&entry.receiptUpload.imageUrl){
       traceOrder('FORM2_RECEIPT_ALREADY_UPLOADED');
@@ -1095,11 +1086,8 @@
   async function preparePaymentConfirmation(entry,form) {
     const preparingAt=Date.now();
     traceOrder('FORM2_PREPARE_VALIDATE_START');
-    if(!hasOrderApproval(entry)||
-       !UUID.test(entry.interactionId)||!entry.paymentExpiresAt)
-      throw Error('La sede debe aprobar el pedido y habilitar el plazo de pago.');
-    if(Date.parse(entry.paymentExpiresAt)<=Date.now())
-      throw Error('El plazo de pago termino.');
+    if(!paymentCheckoutAllowed(entry)||!UUID.test(entry.interactionId))
+      throw Error('La solicitud no permite enviar el formulario de pago.');
     const pickup=entry.orderForm?.title==='VALIDACIÓN DE RECOJO';
     if(pickup){
       const ticket=form?.form;
@@ -1173,8 +1161,8 @@
       throw Error('No se pudo verificar si el FORM llego. No se reenviara para evitar duplicados.');
     if(confirmation.status!=='PREPARED')
       throw Error('La confirmacion de pago esta en curso.');
-    if(Date.parse(entry.paymentExpiresAt)<=Date.now())
-      throw Error('El plazo de pago termino.');
+    if(!paymentCheckoutAllowed(entry))
+      throw Error('La solicitud no permite enviar el formulario de pago.');
     const dispatchAt=Date.now();
     traceOrder('FORM2_DISPATCH_START');
     confirmation.status='SENDING';persistInteraction(entry);
@@ -1218,6 +1206,7 @@
     confirmation.messageId=response.data.messageId;
     // The second FORM has its own independent acknowledgement timestamp.
     if(!Number.isFinite(confirmation.acknowledgedAt))confirmation.acknowledgedAt=Date.now();
+    if(entry.paymentConfirmationRequired===true&&!Number.isFinite(confirmation.deadline))confirmation.deadline=confirmation.acknowledgedAt+entry.paymentConfirmationMinutes*60000;
     persistInteraction(entry);
     traceOrder('FORM2_ACK_SAVED',Date.now()-dispatchAt);
     return confirmation;
@@ -1236,6 +1225,9 @@
     if(data.interactionId!==entry.interactionId||data.storeId!==entry.body.storeId||
        !Array.isArray(data.agentMessages)||data.agentMessages.some(m=>!m||!UUID.test(m.id)||typeof m.text!=='string'))
       throw Error('El historial de validacion no corresponde a este pedido.');
+    const latest=readInteraction();
+    if(latest?.interactionId!==entry.interactionId||latest.paymentConfirmation?.status!=='SENT')return {decision:null,status:'TERMINAL'};
+    if(Number.isFinite(latest.paymentConfirmation.deadline)&&Date.now()>=latest.paymentConfirmation.deadline){expirePaymentConfirmation(latest);return {decision:null,status:'EXPIRED'};}
     if(data.messagesAvailable!==true)return {decision:null,status:'PENDING'};
     const baseline=new Set(confirmation.baselineIds);
     // Only NEW outbound messages qualify. Never reuse the earlier order approval.
@@ -1564,7 +1556,7 @@
   }
   root.b3OrderAvailabilityNativeResponse = onNativeReply;
   root.B3OrderAvailability = Object.freeze({prepare,execute,clear,read,checkConnection,
-    expireOrderAcceptance,hasOrderApproval,applyOrderAcceptancePolicy,checkAgentAvailability,quoteDelivery,prepareInteraction,createInteraction,sendInteractionMessage,readInteraction,readOrderInteraction,archiveConfirmedInteraction,
+    expirePaymentConfirmation,paymentCheckoutAllowed,expireOrderAcceptance,hasOrderApproval,applyOrderAcceptancePolicy,checkAgentAvailability,quoteDelivery,prepareInteraction,createInteraction,sendInteractionMessage,readInteraction,readOrderInteraction,archiveConfirmedInteraction,
     pollInteraction,newChatMessageKey:uuid,sendCustomerChatText,cancelInteraction,closeCommunication,queueCommunicationClose,flushCommunicationCloses,isCommunicationCloseConfirmed,requestCancelWhenRecovered,registerPersonalDevice,setChatPriorityActive,startLocalPaymentWindow,beginPaymentWait,readPaymentWait,
     submitOrderSurvey,readTrackingMessages,uploadPaymentReceipt,preparePaymentConfirmation,sendPaymentConfirmation,pollPaymentConfirmation,
     rejectedStores,markRejectedStore,dismissRejectedInteraction,eraseLocalIdentity});
