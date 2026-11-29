@@ -50,17 +50,19 @@ Splash de 3 s nominal, progreso visual hasta 95% mientras carga y 100% al estar 
 Estos cuatro binarios estaban pendientes de subir al cierre de la consolidación; comprobar presencia en Git, no confundir código integrado con recurso disponible.
 
 ## Pruebas y CI
-Node 22. Ejecutar sintaxis y pruebas focalizadas:
-```sh
-node --check app/src/main/assets/app.js
-node --check app/src/main/assets/order-availability.js
-node --check app/src/main/assets/chat-image-contract.js
-node --test scripts/mobile-chat-agent-images.test.mjs
-node --test scripts/checkout-http429-budget.test.mjs
-node scripts/order-experience-smoke.mjs
-node scripts/app-links-smoke.mjs
-```
-GitHub Actions: workflow de imágenes compila APK; workflow FORM ejecuta regresión de tráfico sin duplicar compilación. Las suites históricas requieren actualización de fixtures y expectativas (URL fija, DOM, temporizadores y funciones retiradas). No desactivar controles ni declarar PASS sin resultado. En 1976685 el focal imágenes y APK pasó, cuatro workflows generales fallaron. La corrección de fixtures posterior requiere nueva ejecución.
+Node 22. Elegir pruebas según el cambio; no ejecutar toda la lista por defecto.
+
+| Alcance | Validación focal |
+| --- | --- |
+| Chat de imágenes | `node --test scripts/mobile-chat-agent-images.test.mjs` |
+| FORM, tráfico, WSS, comprobantes | `node --test scripts/checkout-http429-budget.test.mjs` |
+| Configuración API | `node --test scripts/android-api-env.test.mjs` |
+| Seguimiento/favoritos/encuesta | `node scripts/order-experience-smoke.mjs` (requiere actualizar fixtures históricos) |
+| App Links | `node scripts/app-links-smoke.mjs` |
+| UI/recursos | comprobar imágenes y render de la pantalla modificada |
+| Documentación | revisión de texto y enlaces |
+
+Para código, comprobar sintaxis de JS modificado y compilar APK. Para cambios compartidos, ampliar a dependencias directas. Pruebas integrales solamente para release, cambios transversales o solicitud expresa. No eliminar controles de seguridad ni ocultar fallos; informar pruebas no ejecutadas. Las suites históricas de checkout y disponibilidad aún necesitan actualización. Los workflows existentes pueden ejecutar controles adicionales en PR; esta política no cambia por sí sola los requisitos de protección de ramas.
 
 ## Antes de distribuir
 Verificar en dos celulares: Delivery/Recojo/reserva, aceptación/rechazo, expiración y recuperación tras reinicio, pago efectivo y comprobante, chat imagen y texto, orden y vibración, cierre confirmado, historial, encuesta opcional, promociones y errores de red/429/503. Probar pago deshabilitado, cierre HTTP 409 y archivos WebP presentes. APK debug exitoso no certifica producción ni backend. No probar creando pedidos comerciales sin autorización.
