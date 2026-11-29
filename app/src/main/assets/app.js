@@ -3281,10 +3281,10 @@ function locations(){
   <h2>Estas son nuestras sedes disponibles</h2>
   <div class="locations pickup-list">${available.length?available.map(card).join(''):'<p class="b3-pickup-empty">Por ahora no hay sedes con disponibilidad confirmada para recojo inmediato.</p>'}</div>
  </section>
- <section class="b3-pickup-store-section b3-pickup-unavailable-group" aria-label="Sedes no disponibles">
+ ${unavailable.length?`<section class="b3-pickup-store-section b3-pickup-unavailable-group" aria-label="Sedes no disponibles">
   <h2>Sedes no disponibles</h2>
-  <div class="locations pickup-list">${unavailable.length?unavailable.map(card).join(''):'<p class="b3-pickup-empty">No hay otras sedes no disponibles en la publicación actual.</p>'}</div>
- </section>
+  <div class="locations pickup-list">${unavailable.map(card).join('')}</div>
+ </section>`:''}
  ${pickupAgentCheckFailed.size?'<p class="b3-pickup-unavailable-note">Algunas sedes no pudieron verificarse y no se consideran disponibles hasta recibir respuesta de la API.</p>':''}
  ${!list.length?'<p class="b3-pickup-empty">No hay sedes publicadas por la administración.</p>':''}
  <button type="button" class="outline full b3-pickup-refresh" data-pickup-refresh="1" ${checkoutRefreshPending?'disabled':''}>Actualizar disponibilidad</button>`}
