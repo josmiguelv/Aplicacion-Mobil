@@ -989,6 +989,13 @@
       item.status='UNCERTAIN';persistInteraction(current);throw error;
     }
     const status=Number(response.status);
+    // A local Android contract rejection never starts an HTTP upload.
+    // HTTP 4xx errors from this dedicated route are also rejected before
+    // the receipt image INSERT; ambiguous network/5xx remain UNCERTAIN.
+    const localRejection=status===0&&response?.error==='LOCAL_CONTRACT_REJECTED';
+    const rejectedBeforeUpload=localRejection||(status>=400&&status<500);
+    traceOrder('FORM2_RECEIPT_HTTP_STATUS_'+(status||0));
+    if(localRejection)traceOrder('FORM2_RECEIPT_NATIVE_REJECT');
     const url=response.data?.imageUrl;
     let imageId='';
     try{
@@ -1006,17 +1013,28 @@
     }catch(_){/* Server response must contain a signed HTTPS receipt capability. */}
     if(![200,201].includes(status)||typeof url!=='string'||!imageId||
        String(response.data?.imageId||'').toLowerCase()!==imageId.toLowerCase()){
-      const definitelyNotUploaded=status===429&&
-        response.data?.error==='Demasiadas solicitudes; vuelve a intentarlo más tarde';
-      // Administrator's own limiter rejects this exact 429 before reading or
-      // storing image bytes. Only in that case can the same receipt be retried.
+      // The API rejects HTTP 4xx before persisting a receipt; the native
+      // Android LOCAL_CONTRACT_REJECTED also occurs before network access.
+      // Only those definitive failures allow an explicit user-controlled retry.
       traceOrder('FORM2_RECEIPT_NOT_CERTIFIED',Date.now()-receiptApiAt);
-      item.status=definitelyNotUploaded?'PREPARED':'UNCERTAIN';
-      if(!definitelyNotUploaded&&status>=400&&status<500)item.definitiveFailure=true;
+      item.status=rejectedBeforeUpload?'PREPARED':'UNCERTAIN';
+      if(rejectedBeforeUpload)delete item.definitiveFailure;
       persistInteraction(current);
-      throw responseError(response,definitelyNotUploaded?
-        'El servidor limitó las consultas; no recibió la imagen. Reintenta después de la espera':
-        'No se pudo certificar la carga del comprobante');
+      const context=localRejection?
+        'Android no pudo acceder al archivo elegido. Selecciona nuevamente una imagen JPG o PNG':
+        status===400?'El servidor rechazó los datos de la carga del comprobante':
+        status===403?'El servidor no autorizó el comprobante de este pedido':
+        status===409?'La solicitud ya no permite recibir comprobantes':
+        status===413?'La imagen supera el límite permitido por el servidor':
+        status===415?'El servidor no reconoce el archivo como una imagen válida':
+        status===429?'Hay demasiadas consultas. El comprobante no se recibió; vuelve a intentarlo después de la espera':
+        status===503?'El servicio de comprobantes del Administrador no está disponible':
+        'No se pudo confirmar la recepción del comprobante';
+      const error=responseError(response,context);
+      if(!rejectedBeforeUpload){
+        error.message+=' No vuelvas a enviarlo automáticamente hasta verificar si se recibió.';
+      }
+      throw error;
     }
     item.status='UPLOADED';
     item.imageUrl=url;
