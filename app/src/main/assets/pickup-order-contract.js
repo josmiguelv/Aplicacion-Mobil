@@ -6,6 +6,19 @@
  'use strict';
  const safe=(v,max=500)=>typeof v==='string'&&v.trim()&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
  const money=n=>{const cents=Math.round(Number(n)*100);if(!Number.isSafeInteger(cents)||cents<0)throw Error('Importe inválido');return 'S/ '+(cents/100).toFixed(2)};
+ // The Administrator returns HMAC-signed receipt capabilities as
+ // /payment-receipts/images/<uuid>?s=<64-hex>. Do not strip the signature.
+ // Validate the same exact contract as the receipt uploader and native bridge.
+ function signedReceiptUrl(value){
+  if(!safe(value,500))return false;
+  try{
+   const url=new URL(value);
+   return url.protocol==='https:'&&!url.username&&!url.password&&
+    !url.port&&!url.hash&&url.hostname.length>=4&&url.origin!=='null'&&
+    /^\/api\/v1\/mobile\/payment-receipts\/images\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(url.pathname)&&
+    /^\?s=[0-9a-f]{64}$/i.test(url.search);
+  }catch(_){return false}
+ }
  function validate(input){
   if(!input||!safe(input.storeName,180)||!Array.isArray(input.items)||!input.items.length||input.items.length>50)throw Error('Selecciona una tienda y productos válidos');
   if(!['now','scheduled'].includes(input.when))throw Error('Selecciona retiro inmediato o programado');
@@ -48,8 +61,8 @@
    const amount=Math.round(Number(input.cashAmount)*100),due=Math.round(total*100);
    if(!Number.isSafeInteger(amount)||amount<due)throw Error('Monto en efectivo insuficiente');
    fields.push({variable:'Paga con',value:money(amount/100)},{variable:'Vuelto',value:money((amount-due)/100)});
-  }else if(!safe(input.imageUrl,500)||!/^https:\/\/[^\s<>"']+\/api\/v1\/mobile\/payment-receipts\/images\/[0-9a-f-]{36}$/i.test(input.imageUrl)){
-   throw Error('Comprobante no confirmado por el servidor');
+  }else if(!signedReceiptUrl(input.imageUrl)){
+   throw Error('El comprobante no tiene una URL HTTPS firmada y confirmada por el servidor');
   }
   if(fields.some(x=>!safe(x.value)))throw Error('Los datos exceden el máximo del FORM');
   return {type:'FORM',form:{title:input.method==='cash'?'PAGO RECOJO - EFECTIVO':'PAGO RECOJO - '+names[input.method],subtitle:input.method==='cash'?'Confirmar pago en efectivo al retirar':'Comprobante adjunto',...(input.method==='cash'?{}:{imageUrl:input.imageUrl}),fields}};

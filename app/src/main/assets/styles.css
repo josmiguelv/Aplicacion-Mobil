@@ -1112,6 +1112,58 @@ html,body,#app{min-width:0;width:100%;overflow-x:clip}
 .b3-review-close{flex:none;display:grid;place-items:center;width:44px;height:44px;border:1px solid #e8dce0;border-radius:50%;background:#fff6f7;color:#8c1730;font-size:29px;line-height:1;cursor:pointer}
 .b3-review-skip{margin-top:10px;min-height:48px}
 
+/* Pollos B3 pickup: truthful availability states, separated from scheduled pickup. */
+.b3-pickup-availability-banner{display:flex;align-items:center;gap:12px;margin:16px 0 14px;padding:15px;border:1px solid #f6d9d9;border-radius:14px;background:#fff8f8;color:#7c1920;font-size:13px;font-weight:750;line-height:1.55}
+.b3-pickup-spinner{display:inline-block;flex:none;width:19px;height:19px;border-radius:50%;border:2.5px solid #f0b7bb;border-top-color:#e60012;animation:b3-pickup-spinner-rotate .85s linear infinite;vertical-align:middle}
+@keyframes b3-pickup-spinner-rotate{to{transform:rotate(360deg)}}
+.b3-pickup-store-section{margin-top:18px}
+.b3-pickup-store-section>h2{font-size:16px;line-height:1.3;font-weight:850;margin:0 0 12px;color:#161616}
+.b3-pickup-unavailable-group{border-top:1px solid #ededed;padding-top:19px;margin-top:23px}
+.b3-pickup-unavailable-group>h2{color:#696969}
+.b3-pickup-unavailable-group .pickup-location{background:#fafafa;border-color:#e5e5e5}
+.b3-pickup-unavailable-group .pickup-location-title b{color:#555}
+.pickup-status.checking{background:#fff3db;color:#805114}
+.b3-pickup-empty{font-size:13px;color:#696969;line-height:1.5;margin:0;background:#f8f8f8;border-radius:12px;padding:13px}
+.b3-pickup-unavailable-note{font-size:12px;color:#82625b;line-height:1.5;margin:8px 0}
+.b3-pickup-refresh{margin-top:20px}
+.pickup-actions .primary[disabled]{opacity:.66;cursor:wait}
+.pickup-actions .primary .b3-pickup-spinner{border-color:#ffffff80;border-top-color:#fff;width:15px;height:15px;margin-right:5px}
+@media(prefers-reduced-motion:reduce){.b3-pickup-spinner{animation:none;border-top-color:#d60012}}
+
+/* Chat delivery acknowledgement is separate from optimistic pending text. */
+.b3-chat-line.b3-chat-pending{opacity:.68;border:1px dashed #d9a2a6}
+.b3-chat-line.b3-chat-pending .b3-chat-author{color:#9f2434}
+
+/* B3 chronological chat: recent bubbles stay above the fixed composer.
+   Own messages on the right, advisor on the left, as in normal messaging apps. */
+.b3-chat-history > :first-child{margin-top:auto}
+.b3-chat-history .b3-chat-line.customer{
+ align-self:flex-end;margin-left:0;margin-right:0;
+ background:#fff1f3;border-color:#f3d7da;border-radius:17px 17px 5px 17px
+}
+.b3-chat-history .b3-chat-line.advisor{
+ align-self:flex-start;margin-left:0;margin-right:0;
+ background:#f3f2f2;border-color:#efeaeb;border-radius:17px 17px 17px 5px
+}
+
+/* Pollos B3 receipt picker: show persisted selection instead of a reset file input. */
+.b3-receipt-picker{position:relative;margin:12px 0 6px}
+.b3-receipt-input{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.b3-receipt-select{display:block;text-align:center;padding:14px 12px;border:1.5px solid #dc1529;border-radius:13px;background:#fff8f8;color:#aa1425;font-size:14px;font-weight:800;cursor:pointer}
+.b3-receipt-picker:focus-within .b3-receipt-select{outline:2px solid #c20019;outline-offset:2px}
+.b3-receipt-picker:has(.b3-receipt-input:disabled) .b3-receipt-select{opacity:.6;cursor:wait}
+.b3-receipt-selection{font-size:13px;color:#5d5050;background:#f8f7f7;border-radius:12px;padding:12px 13px;margin:10px 0;overflow-wrap:anywhere;line-height:1.45}
+
+/* Real advisor reply indicator for the persistent order chat button. */
+.persistent-chat .b3-chat-unread-count{
+ position:absolute;right:-7px;top:-8px;min-width:21px;height:21px;
+ padding:0 4px;display:flex;justify-content:center;align-items:center;
+ border-radius:99px;border:2px solid #fff;background:#ffb900;
+ color:#33200a;font-size:11px;font-weight:900;line-height:1;
+ box-shadow:0 1px 5px #34210050;pointer-events:none;
+ font-variant-numeric:tabular-nums;
+}
+.b3-chat-line.b3-chat-budget-wait{border-style:dashed;opacity:.78}
 /* Signed agent images inside the existing chat, without changing order flow. */
 .b3-chat-photo-button{border:0;padding:0;background:transparent;display:block;margin:6px 0;border-radius:13px;overflow:hidden;max-width:min(280px,80vw);cursor:zoom-in;}
 .b3-chat-photo-button img{display:block;width:100%;max-height:250px;object-fit:contain;border-radius:13px;background:#f5f1ec;}

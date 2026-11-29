@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
     private static final int PERSONAL_NOTIFICATION_REQUEST = 43;
     private static final int PAYMENT_FILE_REQUEST = 44;
     private android.webkit.ValueCallback<Uri[]> paymentFileCallback;
-    private Uri selectedPaymentProofUri;
+    private volatile Uri selectedPaymentProofUri;
     static final String MARKETING_TOPIC = "pollosb3_promotions";
     static final String NOTIFICATION_CHANNEL = "pollosb3_promotions";
     static final String PERSONAL_ORDER_CHANNEL = "pollosb3_personal_orders";
@@ -125,8 +125,13 @@ public class MainActivity extends Activity {
         paymentFileCallback=null;
         if(callback==null)return;
         Uri uri=resultCode==RESULT_OK&&data!=null?data.getData():null;
-        selectedPaymentProofUri=uri;
-        // Keep only the explicit user-selected URI for secure payment proof upload.
+        if(uri==null&&resultCode==RESULT_OK&&data!=null&&data.getClipData()!=null&&
+           data.getClipData().getItemCount()==1)
+            uri=data.getClipData().getItemAt(0).getUri();
+        // A cancelled chooser must not erase an earlier explicitly chosen image.
+        if(uri!=null)selectedPaymentProofUri=uri;
+        android.util.Log.i("B3PaymentTrace","stage="+(uri==null?"PICKER_CANCELLED":"PICKER_SELECTED"));
+        // Only user-selected content URIs may be read by the secure uploader.
         callback.onReceiveValue(uri==null?null:new Uri[]{uri});
     }
     @Override protected void onNewIntent(Intent intent) {
@@ -312,6 +317,10 @@ public class MainActivity extends Activity {
     private String orderWsInteraction = "", orderWsApp = "", orderWsStore = "", orderWsKey = "";
     private static final String ORDER_UUID = "(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     private void emitOrderSocketEvent(String type,String interactionId,String eventId){
+        // Socket timing without any conversation UUID, event ID, or payload.
+        android.util.Log.i("B3OrderTrace","t="+android.os.SystemClock.elapsedRealtime()+
+            " stage="+("INTERACTION_UPDATED".equals(type)?"B3_WSS_NATIVE_EVENT_UPDATED":"B3_WSS_NATIVE_EVENT_SYNC")+
+            " elapsedMs=0");
         if(web==null)return;
         try{
             JSONObject data=new JSONObject();
@@ -344,6 +353,8 @@ public class MainActivity extends Activity {
     }
     private void openOrderSocket(){
         if(!orderSocketForeground||orderWsInteraction.isEmpty()||orderSocket!=null)return;
+        final long socketOpeningAt=android.os.SystemClock.elapsedRealtime();
+        android.util.Log.i("B3OrderTrace","t="+socketOpeningAt+" stage=B3_WSS_NATIVE_CONNECT_START elapsedMs=0");
         final int generation=++orderSocketGeneration;
         final String id=orderWsInteraction;
         final String identity=orderWsInteraction+":"+orderWsStore+":"+orderWsApp;
@@ -363,6 +374,9 @@ public class MainActivity extends Activity {
                     runOnUiThread(()->{
                         if(generation!=orderSocketGeneration)return;
                         orderSocketFailures=0;
+                        android.util.Log.i("B3OrderTrace","t="+android.os.SystemClock.elapsedRealtime()+
+                            " stage=B3_WSS_NATIVE_CONNECT_OPEN elapsedMs="+
+                            (android.os.SystemClock.elapsedRealtime()-socketOpeningAt));
                         emitOrderSocketHealth("OPEN",101);
                     });
                 }
@@ -382,6 +396,9 @@ public class MainActivity extends Activity {
                     // The Admin WSS endpoint may not be deployed or authorized yet.
                     // Do not retry a permanent handshake rejection indefinitely.
                     final int status=response==null?0:response.code();
+                    android.util.Log.i("B3OrderTrace","t="+android.os.SystemClock.elapsedRealtime()+
+                        " stage=B3_WSS_NATIVE_CONNECT_FAILURE elapsedMs="+
+                        (android.os.SystemClock.elapsedRealtime()-socketOpeningAt));
                     if(status==400||status==401||status==403||status==404||status==426){
                         runOnUiThread(()->{
                             if(generation!=orderSocketGeneration)return;
@@ -439,6 +456,46 @@ public class MainActivity extends Activity {
     }
 
     private final class Bridge {
+        // Diagnostic-only bridge: strict stage allowlist, monotonic timestamp and
+        // elapsed milliseconds. No user content, order identifiers or credentials.
+        @JavascriptInterface public void orderFlowDiagnostic(String stage,long elapsedMs){
+            if(stage==null||!stage.matches("B3_[A-Z0-9_]{2,64}")||
+               elapsedMs<0||elapsedMs>300000)return;
+            android.util.Log.i("B3OrderTrace","t="+android.os.SystemClock.elapsedRealtime()+
+                " stage="+stage+" elapsedMs="+elapsedMs);
+        }
+        // Explicit finite enums: only operation, wait category, request count
+        // and timing. Never emit customer/order identifiers or HTTP bodies.
+        // One short native haptic per newly verified advisor reply batch.
+        // AndroidManifest already grants VIBRATE. The JS caller deduplicates
+        // by server message ID and invokes this only while the app is visible.
+        private long lastAdvisorChatVibrationAt=0;
+        @JavascriptInterface public void vibrateChatReply(){
+            runOnUiThread(()->{
+                long now=android.os.SystemClock.elapsedRealtime();
+                if(now-lastAdvisorChatVibrationAt<700)return;
+                lastAdvisorChatVibrationAt=now;
+                android.os.Vibrator vibrator=(android.os.Vibrator)getSystemService(
+                    android.content.Context.VIBRATOR_SERVICE);
+                if(vibrator==null||!vibrator.hasVibrator())return;
+                if(android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.O)
+                    vibrator.vibrate(android.os.VibrationEffect.createOneShot(
+                        170,android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+                else vibrator.vibrate(170);
+            });
+        }
+        @JavascriptInterface public void orderTrafficDiagnostic(String operation,String stage,int used,long metricMs){
+            if(operation==null||!operation.matches(
+                "AGENT_AVAILABILITY|INTERACTION_CREATE|INTERACTION_MESSAGE|INTERACTION_CHAT_TEXT|"+
+                "INTERACTION_STATUS|INTERACTION_CANCEL|INTERACTION_COMMUNICATION_CLOSE|"+
+                "INTERACTION_DEVICE|INTERACTION_PAYMENT|INTERACTION_PAYMENT_STATUS|"+
+                "INTERACTION_RECEIPT_UPLOAD|INTERACTION_PAYMENT_FORM")||
+               stage==null||!stage.matches(
+                "ADMITTED|WAIT_SERVER429|WAIT_SHARED|WAIT_BACKGROUND|WAIT_FORM_PRIORITY|WAIT_GET_CAP|WAIT_RESERVED|HTTP_429|PAYMENT_EXPIRED")||
+               used<0||used>70||metricMs<0||metricMs>300000)return;
+            android.util.Log.i("B3TrafficAudit","t="+android.os.SystemClock.elapsedRealtime()+
+                " operation="+operation+" stage="+stage+" used="+used+" metricMs="+metricMs);
+        }
         @JavascriptInterface public void subscribeOrderEvents(String json){configureOrderSocket(json);}
         @JavascriptInterface public void unsubscribeOrderEvents(){runOnUiThread(()->{stopOrderSocket();orderWsInteraction="";orderWsKey="";});}
         @JavascriptInterface public void signInWithGoogle() {
@@ -452,8 +509,8 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void setSplash(final boolean splash) {
             runOnUiThread(() -> {
-                getWindow().setStatusBarColor(splash ? Color.rgb(9, 0, 1) : Color.WHITE);
-                getWindow().setNavigationBarColor(splash ? Color.rgb(9, 0, 1) : Color.WHITE);
+                getWindow().setStatusBarColor(splash ? Color.rgb(16, 11, 8) : Color.WHITE);
+                getWindow().setNavigationBarColor(splash ? Color.rgb(16, 11, 8) : Color.WHITE);
                 getWindow().getDecorView().setSystemUiVisibility(
                     splash ? 0 : (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
                 );
@@ -874,6 +931,8 @@ public class MainActivity extends Activity {
                             !key.matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}") ||
                             key.equalsIgnoreCase(accessKey)||selectedPaymentProofUri==null)
                             throw new IllegalArgumentException("Invalid proof upload identifiers");
+                        final long receiptReadStartedAt=android.os.SystemClock.elapsedRealtime();
+                        android.util.Log.i("B3PaymentTrace","stage=RECEIPT_READ_START");
                         try(java.io.InputStream input=getContentResolver().openInputStream(selectedPaymentProofUri);
                             java.io.ByteArrayOutputStream output=new java.io.ByteArrayOutputStream()){
                             if(input==null)throw new IllegalArgumentException("Cannot read selected image");
@@ -883,6 +942,10 @@ public class MainActivity extends Activity {
                                 output.write(buffer,0,n);
                             }
                             paymentReceiptBytes=output.toByteArray();
+                        }catch(java.io.IOException|SecurityException error){
+                            // This happened before opening an HTTP connection. Mark as
+                            // a local rejection, not an ambiguous remote upload.
+                            throw new IllegalArgumentException("Proof unreadable",error);
                         }
                         if(paymentReceiptBytes.length<12)throw new IllegalArgumentException("Invalid proof bytes");
                         if((paymentReceiptBytes[0]&255)==255&&(paymentReceiptBytes[1]&255)==216&&(paymentReceiptBytes[2]&255)==255)
@@ -891,6 +954,9 @@ public class MainActivity extends Activity {
                                 (paymentReceiptBytes[2]&255)==78&&(paymentReceiptBytes[3]&255)==71)
                             paymentReceiptMime="image/png";
                         else throw new IllegalArgumentException("Proof must be JPEG or PNG");
+                        android.util.Log.i("B3PaymentTrace","stage=RECEIPT_READ_DONE elapsedMs="+
+                            (android.os.SystemClock.elapsedRealtime()-receiptReadStartedAt)+
+                            " bytes="+paymentReceiptBytes.length);
                         path="/api/v1/mobile/interactions/"+interactionId+"/payment-receipt/upload?appId="+
                             java.net.URLEncoder.encode(appId,"UTF-8")+"&storeId="+
                             java.net.URLEncoder.encode(storeId,"UTF-8");
@@ -921,7 +987,7 @@ public class MainActivity extends Activity {
                             java.net.URI image=new java.net.URI(imageUrl);
                             if(!"https".equalsIgnoreCase(image.getScheme())||
                                image.getHost()==null||image.getUserInfo()!=null||
-                               image.getRawQuery()!=null||image.getRawFragment()!=null||
+                               !String.valueOf(image.getRawQuery()).matches("s=[0-9a-fA-F]{64}")||image.getRawFragment()!=null||
                                !image.getPath().matches("/api/v1/mobile/payment-receipts/images/[0-9a-fA-F-]{36}"))
                                 throw new IllegalArgumentException("Invalid payment receipt URL");
                         } catch(java.net.URISyntaxException exception){
@@ -958,6 +1024,7 @@ public class MainActivity extends Activity {
                             throw new IllegalArgumentException("Invalid chat text request");
                         body=payload.toString();
                         path="/api/v1/mobile/interactions/"+interactionId+"/message";
+                        android.util.Log.i("B3ChatAudit","stage=VALIDATED type=TEXT");
                     } else if ("INTERACTION_MESSAGE".equals(operation)) {
                         JSONObject payload = request.optJSONObject("body");
                         String interactionId = request.optString("interactionId", "");
@@ -992,7 +1059,7 @@ public class MainActivity extends Activity {
                             (orderApproval && (!(scheduledOrder?"Confirmar disponibilidad para delivery programado":"Confirmar disponibilidad para delivery").equals(form.optString("subtitle", "")) ||
                                 fields == null || fields.length() < (scheduledOrder?4:3) || fields.length() > 10)) ||
                             (paymentApproval && (!"Comprobante adjunto".equals(form.optString("subtitle", "")) ||
-                                !form.optString("imageUrl","").matches("https://[^\\s<>\\\"]+/api/v1/mobile/payment-receipts/[0-9a-fA-F-]{36}") ||
+                                !form.optString("imageUrl","").matches("https://[^\\s<>\\\"]+/api/v1/mobile/payment-receipts/images/[0-9a-fA-F-]{36}\\?s=[0-9a-fA-F]{64}") ||
                                 fields == null || fields.length() != 5)))
                             throw new IllegalArgumentException("Invalid Pollos B3 approval FORM");
                         if(pickupApproval){
@@ -1019,7 +1086,7 @@ public class MainActivity extends Activity {
                                 throw new IllegalArgumentException("Invalid pickup payment fields");
                             if(!(pickupCash?"Confirmar pago en efectivo al retirar":"Comprobante adjunto").equals(form.optString("subtitle","")))
                                 throw new IllegalArgumentException("Invalid pickup payment subtitle");
-                            if(!pickupCash&&!form.optString("imageUrl","").matches("https://[^\\s<>\\\"]+/api/v1/mobile/payment-receipts/images/[0-9a-fA-F-]{36}"))
+                            if(!pickupCash&&!form.optString("imageUrl","").matches("https://[^\\s<>\\\"]+/api/v1/mobile/payment-receipts/images/[0-9a-fA-F-]{36}\\?s=[0-9a-fA-F]{64}"))
                                 throw new IllegalArgumentException("Invalid pickup receipt");
                         }
                         int offset=scheduledOrder?1:0;
@@ -1206,6 +1273,7 @@ public class MainActivity extends Activity {
                         connection.setRequestProperty("Cache-Control", "no-store");
                         if (accessKey != null) connection.setRequestProperty("X-Order-Access-Key", accessKey);
                         if ("POST".equals(httpMethod)) {
+                            final long bodyWriteStartedAt=android.os.SystemClock.elapsedRealtime();
                             connection.setRequestProperty("Content-Type", paymentReceiptBytes==null?"application/json":paymentReceiptMime);
                             if (key != null) connection.setRequestProperty("Idempotency-Key", key);
                             connection.setDoOutput(true);
@@ -1214,6 +1282,11 @@ public class MainActivity extends Activity {
                             }
                             if ("INTERACTION_MESSAGE".equals(operation) || "INTERACTION_PAYMENT_FORM".equals(operation))
                                 android.util.Log.i("B3FormAudit","stage=HTTP_BODY_WRITTEN type=FORM fields="+approvalFormFields);
+                            if ("INTERACTION_RECEIPT_UPLOAD".equals(operation) ||
+                                "INTERACTION_MESSAGE".equals(operation) ||
+                                "INTERACTION_PAYMENT_FORM".equals(operation))
+                                android.util.Log.i("B3PaymentTrace","stage=HTTP_BODY_WRITTEN operation="+operation+
+                                    " elapsedMs="+(android.os.SystemClock.elapsedRealtime()-bodyWriteStartedAt));
                         } else if ("GET".equals(operation)) {
                             connection.setRequestProperty("Authorization", "Bearer " + token);
                         }
@@ -1223,12 +1296,15 @@ public class MainActivity extends Activity {
                         if ("INTERACTION_STATUS".equals(operation)||
                             "INTERACTION_CREATE".equals(operation)||
                             "INTERACTION_MESSAGE".equals(operation)||
+                            "INTERACTION_CHAT_TEXT".equals(operation)||
                             "INTERACTION_RECEIPT_UPLOAD".equals(operation)||
                             "INTERACTION_PAYMENT_FORM".equals(operation))
                             android.util.Log.i("B3HttpAudit","operation="+operation+
                                 " method="+httpMethod+" status="+status+
                                 " durationMs="+(android.os.SystemClock.elapsedRealtime()-trafficStartedAt));
                         reply.put("status", status);
+                        if ("INTERACTION_CHAT_TEXT".equals(operation))
+                            android.util.Log.i("B3ChatAudit","stage=POST_RESULT httpStatus="+status);
                         if (status >= 300 && status < 400) {
                             reply.put("error", "REDIRECT_BLOCKED");
                         } else {
@@ -1261,8 +1337,21 @@ public class MainActivity extends Activity {
                         connection.disconnect();
                     }
                 } catch (IllegalArgumentException rejected) {
+                    if ("INTERACTION_CHAT_TEXT".equals(operation))
+                        android.util.Log.w("B3ChatAudit","stage=LOCAL_REJECT");
                     if ("INTERACTION_MESSAGE".equals(operation)||"INTERACTION_PAYMENT_FORM".equals(operation))
                         android.util.Log.w("B3FormAudit","stage=LOCAL_REJECT httpStatus=NONE");
+                    if ("INTERACTION_RECEIPT_UPLOAD".equals(operation)){
+                        String reason=rejected.getMessage();
+                        String safe=reason!=null&&reason.contains("exceeds 4MB")?"TOO_LARGE":
+                            reason!=null&&reason.contains("JPEG or PNG")?"INVALID_FORMAT":
+                            reason!=null&&reason.contains("unreadable")?"READ_FAILED":
+                            reason!=null&&reason.contains("Cannot read")?"READ_FAILED":
+                            reason!=null&&reason.contains("Invalid proof bytes")?"INVALID_IMAGE":
+                            "INVALID_SELECTION";
+                        android.util.Log.w("B3PaymentTrace","stage=UPLOAD_LOCAL_REJECT reason="+safe);
+                    }else if ("INTERACTION_PAYMENT_FORM".equals(operation))
+                        android.util.Log.w("B3PaymentTrace","stage=FORM_LOCAL_REJECT");
                     if ("ORDER_SURVEY".equals(operation))
                         android.util.Log.w("B3SurveyAudit","stage=LOCAL_REJECT httpStatus=NONE reason="+rejected.getMessage());
                     try {
@@ -1275,8 +1364,13 @@ public class MainActivity extends Activity {
                         }
                     } catch (Exception ignored2) {}
                 } catch (Exception ignored) {
+                    if ("INTERACTION_CHAT_TEXT".equals(operation))
+                        android.util.Log.w("B3ChatAudit","stage=TRANSPORT_FAILED");
                     if ("INTERACTION_MESSAGE".equals(operation))
                         android.util.Log.w("B3FormAudit","stage=TRANSPORT_ERROR httpStatus=UNKNOWN");
+                    if ("INTERACTION_RECEIPT_UPLOAD".equals(operation)||
+                        "INTERACTION_PAYMENT_FORM".equals(operation))
+                        android.util.Log.w("B3PaymentTrace","stage=TRANSPORT_ERROR operation="+operation);
                     try { reply.put("error", "NETWORK_OR_CONTRACT_ERROR"); } catch (Exception ignored2) {}
                 }
                 final String payload = reply.toString();
@@ -1405,7 +1499,7 @@ public class MainActivity extends Activity {
         }
         if(marketingEnabled())FirebaseMessaging.getInstance().subscribeToTopic(MARKETING_TOPIC);
         web = new WebView(this);
-        web.setBackgroundColor(Color.rgb(9, 0, 1));
+        web.setBackgroundColor(Color.rgb(16, 11, 8));
         assetLoader = new WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
                 .build();

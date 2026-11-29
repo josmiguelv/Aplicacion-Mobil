@@ -9,6 +9,10 @@
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const TOKEN = /^ordv1_[A-Za-z0-9_-]{43}$/;
   const requests = new Map();
+  function traceOrder(stage,elapsed=0){
+    try{root.AndroidBridge?.orderFlowDiagnostic?.('B3_'+stage,
+      Math.max(0,Math.min(300000,Math.round(elapsed))));}catch(_){}
+  }
   // Prevent simultaneous FORM POSTs when checkout and the status poll overlap.
   const formPostsInFlight = new Map();
   const pushRegistrationsInFlight = new Map();
@@ -114,47 +118,126 @@
       pending.resolve(reply);
     }
   }
-  // Server mobile-interaction routes share ONE counter across GET and POST
-  // (10 requests / 60s when evaluating POST). Protect the last three slots
-  // for receipt upload, fresh history baseline and payment FORM.
-  // Track only counts/times: never store names, orders, IPs or credentials.
+  // Administrator's live route uses a shared IP counter but applies a
+  // 60/min GET ceiling and a 10/min POST ceiling. A six-slot Android GET
+  // ceiling blocked authenticated agent decisions for 50+ seconds even
+  // though the server could answer immediately. Allow decision GETs up
+  // to a conservative 30/min while keeping the POST guard and real 429
+  // cooldown. No payloads, identifiers or customer data are recorded.
   const TRAFFIC_KEY='b3-mobile-interaction-traffic-v1';
   const TRAFFIC_OPS=new Set(['AGENT_AVAILABILITY','INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_CHAT_TEXT',
     'INTERACTION_STATUS','INTERACTION_CANCEL','INTERACTION_COMMUNICATION_CLOSE','INTERACTION_DEVICE','INTERACTION_PAYMENT',
     'INTERACTION_PAYMENT_STATUS','INTERACTION_RECEIPT_UPLOAD','INTERACTION_PAYMENT_FORM']);
   let blockedUntil=0;
+  const CRITICAL_TRAFFIC_OPS=new Set(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_CHAT_TEXT',
+    'INTERACTION_PAYMENT_FORM','INTERACTION_PAYMENT','INTERACTION_RECEIPT_UPLOAD',
+    'INTERACTION_CANCEL','INTERACTION_COMMUNICATION_CLOSE']);
+  // FORM POSTs (including the receipt-upload prerequisite) outrank optional
+  // device registration and durable close-outbox replay, without bypassing
+  // the server's shared GET/POST limiter or its 429 cooldown.
+  const FORM_SEND_TRAFFIC_OPS=new Set([
+    'INTERACTION_MESSAGE','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD','INTERACTION_CHAT_TEXT'
+  ]);
+  let pendingInteractivePosts=0;
+  // Only the foreground, writable customer chat receives a reserved traffic
+  // allowance. Never change the first/second FORM decision-read priorities.
+  let interactiveChatOpen=false;
+  function setChatPriorityActive(active){interactiveChatOpen=active===true}
+  function trafficAllowance(action){
+    // Critical order/payment decisions must never wait behind the former
+    // six-status reservation. GET responses are authorized by the server,
+    // and the server applies its own GET 60/min IP limiter.
+    if(action.operation==='INTERACTION_STATUS')
+      return action.chatNotification===true?(action.background===true?4:8):
+        interactiveChatOpen?(action.background===true?3:(action.wsWake===true?8:6)):
+        (action.background===true?4:(action.wsWake===true?36:30));
+    if(action.background===true)return interactiveChatOpen?3:7;
+    if(CRITICAL_TRAFFIC_OPS.has(action.operation))return 10;
+    // Keep noncritical device/availability calls sparse.
+    return 7;
+  }
   function recentInteractionCalls(now=Date.now()){
     try{
       const rows=JSON.parse(root.localStorage.getItem(TRAFFIC_KEY)||'[]');
-      return Array.isArray(rows)?rows.filter(n=>Number.isFinite(n)&&n<=now&&now-n<61000).slice(-20):[];
+      return Array.isArray(rows)?rows.filter(n=>Number.isFinite(n)&&n<=now&&now-n<61000).slice(-70):[];
     }catch(_){return []}
+  }
+  function traceNetwork(action,stage,elapsed=0){
+    if(!['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_CHAT_TEXT','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation))return;
+    traceOrder(action.operation+'_'+stage,elapsed);
+  }
+  // Native diagnostics accept only fixed operation/event enums and numeric
+  // counts/durations. Never include message text, customer data or IDs.
+  function traceTraffic(action,event,used,metricMs){
+    try{
+      root.AndroidBridge?.orderTrafficDiagnostic?.(action.operation,event,
+        Math.max(0,Math.min(70,Math.trunc(Number(used)||0))),
+        Math.max(0,Math.min(300000,Math.round(Number(metricMs)||0))));
+    }catch(_){}
+  }
+  function announceChatPostState(action,state){
+    if(action.operation!=='INTERACTION_CHAT_TEXT')return;
+    try{
+      root.dispatchEvent(new root.CustomEvent('b3-chat-send-traffic',{detail:{state}}));
+    }catch(_){}
   }
   async function waitForTrafficBudget(action){
     if(!TRAFFIC_OPS.has(action.operation))return;
     const statusRead=action.operation==='INTERACTION_STATUS';
-    // Payment needs POST upload, GET baseline, POST FORM after acceptance.
-    // Preserve slots while the customer is waiting for the adviser.
-    const entry=readInteraction();
-    const awaitingDecision=statusRead&&['SUBMITTING','PENDING'].includes(entry?.status)&&
-      !entry?.paymentConfirmation;
-    // WSS hints get reserved read capacity without bypassing the
-    // 60-second traffic cap or server-issued 429 cooldown.
-    const allowance=statusRead&&action.wsWake===true&&awaitingDecision?8:
-      awaitingDecision?6:9;
+    const budgetStart=Date.now();
+    let lastBlockedUntil=0,lastAllowance=-1,priorityBlocked=false;
+    traceNetwork(action,'BUDGET_ENTER');
     while(true){
+      // Passive tasks must never take the last available slot ahead of a
+      // FORM already waiting. Explicit cancel/close isn't marked background.
+      if(pendingInteractivePosts>0&&(action.background===true||
+         action.operation==='INTERACTION_DEVICE'||action.operation==='AGENT_AVAILABILITY'||
+         (interactiveChatOpen&&action.operation==='INTERACTION_STATUS'&&
+          action.wsWake!==true))){
+        if(!priorityBlocked){
+          traceTraffic(action,'WAIT_FORM_PRIORITY',recentInteractionCalls().length,0);
+          priorityBlocked=true;
+        }
+        await new Promise(resolve=>root.setTimeout(resolve,250));
+        continue;
+      }
+      priorityBlocked=false;
+      // The in-flight request may be promoted by a WebSocket hint; recompute
+      // priority on each attempt instead of freezing it at queue entry.
+      const allowance=trafficAllowance(action);
       const now=Date.now(),rows=recentInteractionCalls(now);
       const next=Math.max(blockedUntil,rows.length>=allowance?rows[0]+61000:now);
       if(next<=now){
         rows.push(now);root.localStorage.setItem(TRAFFIC_KEY,JSON.stringify(rows));
+        const waitedMs=Date.now()-budgetStart;
+        traceTraffic(action,'ADMITTED',rows.length,waitedMs);
+        traceNetwork(action,'BUDGET_EXIT',waitedMs);
         return;
       }
-      await new Promise(resolve=>root.setTimeout(resolve,Math.min(60000,Math.max(20,next-now))));
+      if(next!==lastBlockedUntil||allowance!==lastAllowance){
+        const reason=blockedUntil>now?'WAIT_SERVER429':
+          statusRead?'WAIT_GET_CAP':
+          CRITICAL_TRAFFIC_OPS.has(action.operation)?'WAIT_SHARED':'WAIT_BACKGROUND';
+        // metricMs is estimated remaining wait here; ADMITTED is actual wait.
+        traceTraffic(action,reason,rows.length,next-now);
+        traceNetwork(action,'BUDGET_BLOCKED',next-now);
+        announceChatPostState(action,'QUEUED');
+        lastBlockedUntil=next;lastAllowance=allowance;
+      }
+      // Periodic wake permits a waiting GET to adopt WebSocket priority,
+      // without creating another GET or bypassing a real HTTP 429 cooldown.
+      await new Promise(resolve=>root.setTimeout(resolve,
+        Math.min(statusRead||action.operation==='INTERACTION_CHAT_TEXT'?500:60000,
+          Math.max(20,next-now))));
       // Never send payment after the local clock expires while rate-limited.
       if(['INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation)){
         const current=readInteraction();
         if(!current||current.interactionId!==action.interactionId||
-           Date.parse(current.paymentExpiresAt||'')<=Date.now())
+           !paymentCheckoutAllowed(current)){
+          traceTraffic(action,'PAYMENT_EXPIRED',recentInteractionCalls().length,
+            Date.now()-budgetStart);
           throw Error('El plazo de pago terminó durante la espera. No se enviará el comprobante.');
+        }
       }
     }
   }
@@ -162,20 +245,35 @@
     if (!root.AndroidBridge || typeof root.AndroidBridge.orderAvailabilityRequest !== 'function')
       throw Error('La conexión segura de pedidos requiere la aplicación Android actualizada.');
     const queuedAt=Date.now();
-    await waitForTrafficBudget(action);
-    const budgetWaitMs=Date.now()-queuedAt;
-    if(budgetWaitMs>=200)
-      console.info('[B3 order timing] traffic_budget_wait',action.operation,budgetWaitMs+'ms');
-    const sentAt=Date.now();
+    const commercialPost=FORM_SEND_TRAFFIC_OPS.has(action.operation);
+    if(commercialPost)pendingInteractivePosts++;
     try{
-      const response=await nativeRequestRaw(action);
-      if(TRAFFIC_OPS.has(action.operation)&&Number(response?.status)===429)
-        blockedUntil=Math.max(blockedUntil,Date.now()+61000);
-      console.info('[B3 order timing] http',action.operation,Number(response?.status)||0,(Date.now()-sentAt)+'ms');
-      return response;
-    }catch(error){
-      console.info('[B3 order timing] http_failed',action.operation,(Date.now()-sentAt)+'ms');
-      throw error;
+      traceNetwork(action,'REQUEST_START');
+      await waitForTrafficBudget(action);
+      const budgetWaitMs=Date.now()-queuedAt;
+      if(budgetWaitMs>=200)
+        console.info('[B3 order timing] traffic_budget_wait',action.operation,budgetWaitMs+'ms');
+      const sentAt=Date.now();
+      announceChatPostState(action,'HTTP_START');
+      traceNetwork(action,'HTTP_START',sentAt-queuedAt);
+      try{
+        const response=await nativeRequestRaw(action);
+        traceNetwork(action,'HTTP_DONE',Date.now()-sentAt);
+        if(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_CHAT_TEXT','INTERACTION_STATUS','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation))
+          traceOrder('RESPONSE_HTTP_'+(Number(response?.status)||0));
+        if(TRAFFIC_OPS.has(action.operation)&&Number(response?.status)===429){
+          blockedUntil=Math.max(blockedUntil,Date.now()+61000);
+          traceTraffic(action,'HTTP_429',recentInteractionCalls().length,61000);
+        }
+        console.info('[B3 order timing] http',action.operation,Number(response?.status)||0,(Date.now()-sentAt)+'ms');
+        return response;
+      }catch(error){
+        traceNetwork(action,'HTTP_FAILED',Date.now()-sentAt);
+        console.info('[B3 order timing] http_failed',action.operation,(Date.now()-sentAt)+'ms');
+        throw error;
+      }
+    }finally{
+      if(commercialPost)pendingInteractivePosts--;
     }
   }
   function nativeRequestRaw(action) {
@@ -354,9 +452,9 @@
     const current=readInteraction();
     if(!entry||!current||current.interactionId!==entry.interactionId||
        current.idempotencyKey!==entry.idempotencyKey)return entry;
-    for(const key of ['messageDelivered','messageIdempotencyKey','messageRetryAt',
+    for(const key of ['messageDelivered','orderFormAcknowledgedAt','orderAcceptanceDeadline','orderAcceptanceExpired','messageIdempotencyKey','messageRetryAt',
       'message429Attempts','messageDeliveryUncertain','messageDeliveryBlocked','paymentConfirmation','receiptUpload',
-      'paymentStartedAt','paymentExpiresAt','paymentDurationMinutes','paymentClockSource','personalPushRegistered']){
+      'paymentStartedAt','paymentExpiresAt','paymentDurationMinutes','paymentClockSource','paymentCheckoutReady','paymentConfirmationRequired','paymentConfirmationMinutes','personalPushRegistered']){
       if(Object.prototype.hasOwnProperty.call(current,key))entry[key]=current[key];
       else delete entry[key];
     }
@@ -447,7 +545,24 @@
         returnedType==='FORM'?'FORM':returnedType==='TEXT'?'TEXT':'OTHER',outcome);
     }catch(_){/* Diagnostics cannot interrupt checkout. */}
   }
-  function prepareInteraction({appId,storeId,catalogRevision,items,address,district,customer,orderForm}) {
+  function expireOrderAcceptance(entry){
+    const latest=readInteraction();
+    if(!latest||latest.interactionId!==entry?.interactionId||latest.idempotencyKey!==entry.idempotencyKey||latest.status!=='PENDING'||latest.orderAcceptanceRequired!==true||!Number.isFinite(latest.orderAcceptanceDeadline)||Date.now()<latest.orderAcceptanceDeadline)return false;
+    queueCommunicationClose(latest,'CLIENT_CANCELLED');
+    latest.orderAcceptanceExpired=true;latest.status='EXPIRED';persistInteraction(latest);return true;
+  }
+  function hasOrderApproval(entry){
+    return entry?.status==='ACCEPTED'&&(entry.agentDecision==='ACCEPTED'||
+      (entry.orderApprovalSource==='PUBLISHED_POLICY'&&entry.orderAcceptanceRequired===false&&entry.messageDelivered===true));
+  }
+  function applyOrderAcceptancePolicy(entry){
+    const latest=readInteraction();
+    if(!latest||latest.interactionId!==entry?.interactionId||latest.idempotencyKey!==entry.idempotencyKey)return null;
+    if(latest.orderAcceptanceRequired!==false||latest.messageDelivered!==true||latest.status!=='PENDING'||latest.agentDecision==='REJECTED')return latest;
+    latest.status='ACCEPTED';latest.orderApprovalSource='PUBLISHED_POLICY';
+    return persistInteraction(latest);
+  }
+  function prepareInteraction({appId,storeId,catalogRevision,items,address,district,customer,orderForm,orderAcceptanceRequired=true,orderAcceptanceMinutes=null,orderTriedStores=[]}) {
     if(typeof appId!=='string'||!UUID.test(storeId)||
       !Number.isSafeInteger(catalogRevision)||catalogRevision<1||
       !Array.isArray(items)||items.length<1||items.length>50||
@@ -516,10 +631,13 @@
     return persistInteraction({fingerprint,body,
       ...(formSnapshot?{orderForm:formSnapshot}:{}),
       idempotencyKey:creationKey,messageIdempotencyKey:formKey,
-      interactionId:null,status:'PREPARED',createdAt:now,
+      interactionId:null,status:'PREPARED',createdAt:now,orderAcceptanceRequired:orderAcceptanceRequired!==false,
+      orderAcceptanceMinutes:Number.isInteger(orderAcceptanceMinutes)&&orderAcceptanceMinutes>0?orderAcceptanceMinutes:null,
+      orderTriedStores:[...new Set(orderTriedStores.filter(id=>UUID.test(id)))],
       activity:[{type:'prepared',at:now}]});
   }
   async function createInteraction(entry) {
+    traceOrder('CREATE_ENTER');
     if(!entry||!UUID.test(entry.idempotencyKey)||!entry.body)
       throw Error('No existe una solicitud de atención válida.');
     if(['PENDING','ACCEPTED'].includes(entry.status)&&UUID.test(entry.interactionId))
@@ -540,6 +658,7 @@
       typeof data.externalReference!=='string'||!data.externalReference.startsWith('mobile:'))
       throw Error('La respuesta de TU VERSO no confirmó una interacción pendiente válida.');
     // Persist the server-confirmed interaction before the separate message POST.
+    traceOrder('CREATE_ACK');
     entry.status='PENDING';entry.interactionId=data.interactionId;
     entry.messageDelivered=!entry.body.customer&&!entry.orderForm;
     persistInteraction(entry);
@@ -547,9 +666,12 @@
     return {...data,status:'PENDING'};
   }
   async function sendInteractionMessage(entry) {
+    traceOrder('FORM_SEND_ENTRY');
     const interactionId=entry?.interactionId;
-    if(UUID.test(interactionId)&&formPostsInFlight.has(interactionId))
+    if(UUID.test(interactionId)&&formPostsInFlight.has(interactionId)){
+      traceOrder('FORM_ALREADY_IN_FLIGHT');
       return formPostsInFlight.get(interactionId);
+    }
     const task=sendInteractionMessageOnce(entry);
     if(UUID.test(interactionId))formPostsInFlight.set(interactionId,task);
     try{return await task;}
@@ -558,6 +680,7 @@
     }
   }
   async function sendInteractionMessageOnce(entry) {
+    traceOrder('FORM_VALIDATE_START');
     syncFormDeliveryState(entry);
     if(!entry||!UUID.test(entry.interactionId)||!UUID.test(entry.idempotencyKey)||
        !(['delivery','pickup'].includes(entry.body?.customer?.mode)||entry.orderForm?.title==='VALIDACIÓN DE RECOJO')||
@@ -591,12 +714,18 @@
       persistInteraction(entry);
     }
     formTrace('JS_BUILD',messageBody.form.fields.length,0,'FORM');
+    traceOrder('FORM_PAYLOAD_READY');
     let response;
+    const formSendAt=Date.now();
     try{
+      traceOrder('FORM_POST_REQUEST');
+      traceOrder('FORM1_SEND_ATTEMPT');
       response=await nativeRequest({operation:'INTERACTION_MESSAGE',
         interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
         idempotencyKey:entry.messageIdempotencyKey,body:messageBody});
+      traceOrder('FORM1_SEND_TO_ACK',Date.now()-formSendAt);
     }catch(error){
+      traceOrder('FORM1_SEND_FAILED',Date.now()-formSendAt);
       // Timeout / transport failures could happen after the server accepted FORM.
       if(['TIMEOUT','NETWORK_OR_CONTRACT_ERROR','CONNECTION_FAILED','REDIRECT_BLOCKED'].includes(error?.code)){
         entry.messageDeliveryUncertain=true;persistInteraction(entry);
@@ -615,6 +744,7 @@
         entry.messageDeliveryBlocked=true;persistInteraction(entry);
       }
       if(status===429){
+        traceOrder('FORM_HTTP_429');
         // Each 429 increases the delay: 30 s, 60 s, 120 s, 240 s, then 5 min.
         // The message payload, interaction and idempotency key do not change.
         const attempts=Math.min(20,(Number.isInteger(entry.message429Attempts)?
@@ -640,7 +770,11 @@
       const error=Error('El Administrador respondió HTTP 200 pero no certificó type FORM y los identificadores del mensaje.');
       error.httpStatus=200;error.code='FORM_ACK_INVALID';throw error;
     }
+    traceOrder('FORM_ACK_VERIFIED');
     entry.messageDelivered=true;
+    // Record the real FORM acknowledgement once, not the CREATE or agent reply.
+    if(!Number.isFinite(entry.orderFormAcknowledgedAt))entry.orderFormAcknowledgedAt=Date.now();
+    if(entry.orderAcceptanceRequired===true&&Number.isInteger(entry.orderAcceptanceMinutes)&&entry.orderAcceptanceMinutes>0&&!Number.isFinite(entry.orderAcceptanceDeadline))entry.orderAcceptanceDeadline=entry.orderFormAcknowledgedAt+entry.orderAcceptanceMinutes*60000;
     delete entry.messageRetryAt;
     delete entry.message429Attempts;
     persistInteraction(entry);
@@ -648,11 +782,11 @@
     return data;
   }
   const SERIES_KEY='b3-mobile-rejected-stores-v1';
-  // A rejected interaction is terminal. Dismiss only the local checkout record
-  // after an explicit customer navigation; never cancel/reopen it on the server.
+  // Dismiss the rejected checkout after explicit navigation; the independent
+  // communication-close outbox remains available for retries.
   function dismissRejectedInteraction(interactionId){
     const entry=readInteraction();
-    if(entry?.status!=='REJECTED'||!UUID.test(interactionId)||
+    if((entry?.status!=='REJECTED'&&entry?.paymentConfirmation?.status!=='REJECTED')||!UUID.test(interactionId)||
        entry.interactionId!==interactionId)return false;
     root.localStorage.removeItem(INTERACTION_KEY);
     // A new order is a new consultation, even if the address and store match.
@@ -684,12 +818,50 @@
     }
     return {decision:null,agentMessageId:null};
   }
-  async function pollInteraction(entry,{wsWake=false}={}){
+  // Chat and first approval previously sent two independent status GETs
+  // while looking for the same acceptance. Share only concurrent, authenticated
+  // reads of the exact interaction; later requests still fetch fresh state.
+  const statusReadsInFlight=new Map();
+  function sharedInteractionStatus(entry,{wsWake=false,background=false,chatNotification=false}={}){
+    const identity=entry.interactionId+':'+entry.idempotencyKey;
+    const pending=statusReadsInFlight.get(identity);
+    if(pending){
+      // An explicit My Orders refresh or live decision must promote a queued
+      // background tracking GET without issuing a second network request.
+      if(!background&&pending.action.background===true){
+        pending.action.background=false;
+        traceOrder('STATUS_PRIORITY_PROMOTED');
+      }
+      // Promote the same queued GET instead of waiting behind a stale
+      // background read or issuing a duplicate request on a WebSocket hint.
+      if(wsWake&&pending.action.wsWake!==true){
+        pending.action.wsWake=true;
+        traceOrder('STATUS_PRIORITY_PROMOTED');
+      }
+      if(chatNotification&&pending.action.chatNotification!==true)
+        pending.action.chatNotification=true;
+      return pending.promise;
+    }
+    const action={operation:'INTERACTION_STATUS',
+      interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
+      appId:entry.body.appId,storeId:entry.body.storeId,...(wsWake?{wsWake:true}:{}),
+      ...(background?{background:true}:{}),
+      ...(chatNotification?{chatNotification:true}:{})};
+    const task=nativeRequest(action);
+    const shared=task.finally(()=>{
+      if(statusReadsInFlight.get(identity)?.promise===shared)statusReadsInFlight.delete(identity);
+    });
+    statusReadsInFlight.set(identity,{action,promise:shared});
+    return shared;
+  }
+  async function pollInteraction(entry,{wsWake=false,verifiedStatus=null}={}){
     if(!entry||!UUID.test(entry.interactionId)||!UUID.test(entry.idempotencyKey))
       throw Error('No existe interacción para consultar.');
-    const response=await nativeRequest({operation:'INTERACTION_STATUS',
-      interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
-      appId:entry.body.appId,storeId:entry.body.storeId,...(wsWake?{wsWake:true}:{})});
+    // The chat may have obtained the SAME authenticated status HTTP response.
+    // Reuse only that exact verified snapshot; all authoritative checks below
+    // still run and no unverified WebSocket payload becomes approval.
+    const response=verifiedStatus?{status:200,data:verifiedStatus}:
+      await sharedInteractionStatus(entry,{wsWake});
     if(Number(response.status)!==200)
       throw responseError(response,'No se pudo consultar la decisión del asesor');
     const data=response.data||{};
@@ -701,11 +873,11 @@
       throw Error('La respuesta del asesor no coincide con esta interacción.');
     // FORM delivery state can have changed while the status GET was in flight.
     syncFormDeliveryState(entry);
+    if(entry.orderAcceptanceExpired||isCommunicationCloseConfirmed(entry.interactionId))return {decision:null,clientStatus:'EXPIRED'};
     // The Administrator returns only verified OUTBOUND conversation messages.
     // Never replace a verified snapshot after a transient history-read outage.
     if(data.messagesAvailable===true)
-      entry.agentMessages=data.agentMessages.slice(-40).map(m=>
-        window.B3ChatImageContract.projectAgentMessage(m));
+      entry.agentMessages=data.agentMessages.slice(-40).map(m=>window.B3ChatImageContract.projectAgentMessage(m));
     // A verified terminal canonical conversation with no commercial decision
     // is a rejection, not an endlessly pending interaction. Require a readable
     // agent-message snapshot: a transient history outage cannot reject an order.
@@ -747,6 +919,7 @@
       else entry.status='PENDING';
     }
     if(decision){entry.agentDecision=decision;entry.agentMessageId=agentMessageId;}
+    if(entry.status==='PENDING'&&entry.orderApprovalSource==='PUBLISHED_POLICY'&&entry.orderAcceptanceRequired===false&&entry.messageDelivered===true)entry.status='ACCEPTED';
     persistInteraction(entry);
     if(entry.status==='EXPIRED')recordActivity(entry,'expired');
     else if(entry.status==='CANCELLED')recordActivity(entry,'cancelled');
@@ -758,51 +931,42 @@
   // Android owns the checkout clock. Use the timestamp of the verified
   // outbound acceptance message, never a fresh timestamp on every render/retry.
   // This is a local client deadline, not a server-authoritative expiry.
-  function startLocalPaymentWindow(entry,minutes){
-    if(!entry||entry.status!=='ACCEPTED'||entry.agentDecision!=='ACCEPTED'||
-       !UUID.test(entry.interactionId)||!UUID.test(entry.agentMessageId)||
-       !Number.isInteger(minutes)||minutes<5||minutes>30)
-      throw Error('No hay aceptación verificada o plazo configurado válido.');
+  function startLocalPaymentWindow(entry,minutes,enabled=true){
     const latest=readInteraction();
-    if(!latest||latest.interactionId!==entry.interactionId||
-       latest.idempotencyKey!==entry.idempotencyKey||
-       latest.status!=='ACCEPTED'||latest.agentDecision!=='ACCEPTED'||
-       latest.agentMessageId!==entry.agentMessageId)
-      throw Error('La confirmación del asesor cambió; revisa la solicitud.');
-    const oldDeadline=Date.parse(latest.paymentExpiresAt||'');
-    if(Number.isFinite(oldDeadline)){
-      if(oldDeadline<=Date.now())throw Error('El plazo para pagar ya terminó.');
-      entry.paymentExpiresAt=latest.paymentExpiresAt;
-      return {status:'PAYMENT_PENDING',expiresAt:latest.paymentExpiresAt};
+    if(!hasOrderApproval(entry)||!latest||latest.interactionId!==entry.interactionId||
+       latest.idempotencyKey!==entry.idempotencyKey||!hasOrderApproval(latest))
+      throw Error('La solicitud no permite habilitar el pago.');
+    if(enabled!==false&&(!Number.isSafeInteger(minutes)||minutes<=0||!Number.isFinite(new Date(Date.now()+minutes*60000).getTime())))
+      throw Error('El plazo de confirmación del pago no está publicado correctamente.');
+    if(latest.paymentCheckoutReady!==true){
+      latest.paymentCheckoutReady=true;
+      latest.paymentConfirmationRequired=enabled!==false;
+      latest.paymentConfirmationMinutes=enabled!==false?minutes:null;
+      // No deadline while the customer selects a method or uploads a receipt.
+      delete latest.paymentExpiresAt;delete latest.paymentStartedAt;
+      persistInteraction(latest);
     }
-    const accepted=Array.isArray(latest.agentMessages)?
-      latest.agentMessages.find(m=>m.id===latest.agentMessageId):null;
-    const verifiedAt=Date.parse(accepted?.createdAt||'');
-    const startedAt=Number.isFinite(verifiedAt)&&verifiedAt<=Date.now()+120000?
-      verifiedAt:Date.now();
-    const expiresAt=new Date(startedAt+minutes*60000).toISOString();
-    if(Date.parse(expiresAt)<=Date.now())
-      throw Error('El plazo para pagar ya terminó.');
-    latest.paymentStartedAt=new Date(startedAt).toISOString();
-    latest.paymentExpiresAt=expiresAt;
-    latest.paymentDurationMinutes=minutes;
-    latest.paymentClockSource='ANDROID_LOCAL';
-    persistInteraction(latest);
-    entry.paymentStartedAt=latest.paymentStartedAt;
-    entry.paymentExpiresAt=expiresAt;
-    entry.paymentDurationMinutes=minutes;
-    entry.paymentClockSource='ANDROID_LOCAL';
-    recordActivity(latest,'payment_window');
-    return {status:'PAYMENT_PENDING',expiresAt};
+    Object.assign(entry,latest);
+    return {status:'PAYMENT_PENDING'};
+  }
+  function paymentCheckoutAllowed(entry){
+    return hasOrderApproval(entry)&&entry.paymentCheckoutReady===true&&
+      !['CANCELLED','EXPIRED'].includes(entry.status)&&
+      !isCommunicationCloseConfirmed(entry.interactionId);
+  }
+  function expirePaymentConfirmation(entry){
+    const latest=readInteraction(),c=latest?.paymentConfirmation;
+    if(!latest||latest.interactionId!==entry?.interactionId||latest.idempotencyKey!==entry.idempotencyKey||
+       c?.status!=='SENT'||!Number.isFinite(c.deadline)||Date.now()<c.deadline)return false;
+    queueCommunicationClose(latest,'CLIENT_CANCELLED');
+    c.status='EXPIRED';latest.status='EXPIRED';persistInteraction(latest);return true;
   }
   // Read-only verified OUTBOUND conversation messages for delivery follow-up.
   // This does not reinterpret the first order approval or mutate the payment.
-  async function readTrackingMessages(entry){
+  async function readTrackingMessages(entry,{background=false,wsWake=false,chatNotification=false}={}){
     if(!entry||!UUID.test(entry.interactionId)||!UUID.test(entry.idempotencyKey))
       throw Error('No existe una interacción para seguir el pedido.');
-    const response=await nativeRequest({operation:'INTERACTION_STATUS',
-      interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
-      appId:entry.body.appId,storeId:entry.body.storeId});
+    const response=await sharedInteractionStatus(entry,{background,wsWake,chatNotification});
     if(Number(response.status)!==200)
       throw responseError(response,'No se pudo actualizar el seguimiento del pedido');
     const data=response.data||{};
@@ -813,16 +977,21 @@
       throw Error('La respuesta de seguimiento no corresponde a este pedido.');
     if(data.messagesAvailable!==true)
       return {available:false,messages:[],conversationState:data.conversationState};
-    return {available:true,messages:data.agentMessages.map(m=>
-      window.B3ChatImageContract.projectAgentMessage(m)),conversationState:data.conversationState};
+    // This is exactly the authenticated GET response for this interaction.
+    // Keep the canonical fields for checkout approval; do not fabricate state.
+    return {available:true,messages:data.agentMessages.map(m=>window.B3ChatImageContract.projectAgentMessage(m)),conversationState:data.conversationState,
+     verifiedStatus:{interactionId:data.interactionId,storeId:data.storeId,
+      status:data.status,agentMessages:data.agentMessages,
+      messagesAvailable:true,...(typeof data.operationalConversationStatus==='string'?
+       {operationalConversationStatus:data.operationalConversationStatus}:{})}};
   }
   async function uploadPaymentReceipt(entry) {
-    if(!entry||entry.status!=='ACCEPTED'||entry.agentDecision!=='ACCEPTED'||
-       !UUID.test(entry.interactionId)||!entry.paymentExpiresAt||
-       Date.parse(entry.paymentExpiresAt)<=Date.now())
+    if(!paymentCheckoutAllowed(entry)||!UUID.test(entry.interactionId))
       throw Error('Este pedido ya no tiene un plazo activo para enviar comprobantes.');
-    if(entry.receiptUpload?.status==='UPLOADED'&&entry.receiptUpload.imageUrl)
+    if(entry.receiptUpload?.status==='UPLOADED'&&entry.receiptUpload.imageUrl){
+      traceOrder('FORM2_RECEIPT_ALREADY_UPLOADED');
       return entry.receiptUpload;
+    }
     const current=readInteraction();
     if(!current||current.interactionId!==entry.interactionId)
       throw Error('El pedido cambió durante la carga del comprobante.');
@@ -839,35 +1008,64 @@
     delete item.definitiveFailure;
     persistInteraction(current);
     let response;
+    const receiptApiAt=Date.now();
+    traceOrder('FORM2_RECEIPT_HTTP_REQUEST');
     try{
       response=await nativeRequest({operation:'INTERACTION_RECEIPT_UPLOAD',
         interactionId:current.interactionId,accessKey:current.idempotencyKey,
         appId:current.body.appId,storeId:current.body.storeId,receiptId:item.receiptId});
+      traceOrder('FORM2_RECEIPT_HTTP_DONE',Date.now()-receiptApiAt);
     }catch(error){
+      traceOrder('FORM2_RECEIPT_HTTP_FAILED',Date.now()-receiptApiAt);
       item.status='UNCERTAIN';persistInteraction(current);throw error;
     }
-    const status=Number(response.status);
+    const status=Number(response.status)||0;
+    // A local Android contract rejection never starts an HTTP upload.
+    // HTTP 4xx errors from this dedicated route are also rejected before
+    // the receipt image INSERT; ambiguous network/5xx remain UNCERTAIN.
+    const localRejection=status===0&&response?.error==='LOCAL_CONTRACT_REJECTED';
+    const rejectedBeforeUpload=localRejection||(status>=400&&status<500);
+    traceOrder('FORM2_RECEIPT_HTTP_STATUS_'+(status||0));
+    if(localRejection)traceOrder('FORM2_RECEIPT_NATIVE_REJECT');
     const url=response.data?.imageUrl;
     let imageId='';
     try{
       const parsed=new URL(url);
       const match=parsed.pathname.match(/^\/api\/v1\/mobile\/payment-receipts\/images\/([0-9a-f-]{36})$/i);
-      if(parsed.protocol!=='https:'||parsed.username||parsed.password||parsed.search||parsed.hash||
-         !match||parsed.host.length<3||parsed.origin==='null')throw Error('INVALID_IMAGE_URL');
+      // The Administrator signs every receipt capability URL with ?s=<HMAC>.
+      // Reject unsigned or extra-parameter URLs; do NOT strip the signature.
+      const signed=parsed.searchParams,keys=[...signed.keys()];
+      if(parsed.protocol!=='https:'||parsed.username||parsed.password||parsed.hash||
+         parsed.port||parsed.hostname.length<4||parsed.origin==='null'||
+         keys.length!==1||keys[0]!=='s'||
+         !/^[0-9a-f]{64}$/i.test(signed.get('s')||'')||
+         !match)throw Error('INVALID_SIGNED_RECEIPT_URL');
       imageId=match[1];
-    }catch(_){/* Server response must contain a valid public HTTPS image URL. */}
+    }catch(_){/* Server response must contain a signed HTTPS receipt capability. */}
     if(![200,201].includes(status)||typeof url!=='string'||!imageId||
        String(response.data?.imageId||'').toLowerCase()!==imageId.toLowerCase()){
-      const definitelyNotUploaded=status===429&&
-        response.data?.error==='Demasiadas solicitudes; vuelve a intentarlo más tarde';
-      // Administrator's own limiter rejects this exact 429 before reading or
-      // storing image bytes. Only in that case can the same receipt be retried.
-      item.status=definitelyNotUploaded?'PREPARED':'UNCERTAIN';
-      if(!definitelyNotUploaded&&status>=400&&status<500)item.definitiveFailure=true;
+      // The API rejects HTTP 4xx before persisting a receipt; the native
+      // Android LOCAL_CONTRACT_REJECTED also occurs before network access.
+      // Only those definitive failures allow an explicit user-controlled retry.
+      traceOrder('FORM2_RECEIPT_NOT_CERTIFIED',Date.now()-receiptApiAt);
+      item.status=rejectedBeforeUpload?'PREPARED':'UNCERTAIN';
+      if(rejectedBeforeUpload)delete item.definitiveFailure;
       persistInteraction(current);
-      throw responseError(response,definitelyNotUploaded?
-        'El servidor limitó las consultas; no recibió la imagen. Reintenta después de la espera':
-        'No se pudo certificar la carga del comprobante');
+      const context=localRejection?
+        'Android no pudo acceder al archivo elegido. Selecciona nuevamente una imagen JPG o PNG':
+        status===400?'El servidor rechazó los datos de la carga del comprobante':
+        status===403?'El servidor no autorizó el comprobante de este pedido':
+        status===409?'La solicitud ya no permite recibir comprobantes':
+        status===413?'La imagen supera el límite permitido por el servidor':
+        status===415?'El servidor no reconoce el archivo como una imagen válida':
+        status===429?'Hay demasiadas consultas. El comprobante no se recibió; vuelve a intentarlo después de la espera':
+        status===503?'El servicio de comprobantes del Administrador no está disponible':
+        'No se pudo confirmar la recepción del comprobante';
+      const error=responseError(response,context);
+      if(!rejectedBeforeUpload){
+        error.message+=' No vuelvas a enviarlo automáticamente hasta verificar si se recibió.';
+      }
+      throw error;
     }
     item.status='UPLOADED';
     item.imageUrl=url;
@@ -875,17 +1073,17 @@
     delete item.imagePath;
     persistInteraction(current);
     entry.receiptUpload=item;
+    traceOrder('FORM2_RECEIPT_CERTIFIED',Date.now()-receiptApiAt);
     return item;
   }
   // A second FORM is independent of the store availability approval ticket.
   // Capture the verified outbound history BEFORE POST so the first "Aceptar"
   // cannot ever approve the payment.
   async function preparePaymentConfirmation(entry,form) {
-    if(!entry||entry.status!=='ACCEPTED'||entry.agentDecision!=='ACCEPTED'||
-       !UUID.test(entry.interactionId)||!entry.paymentExpiresAt)
-      throw Error('La sede debe aprobar el pedido y habilitar el plazo de pago.');
-    if(Date.parse(entry.paymentExpiresAt)<=Date.now())
-      throw Error('El plazo de pago termino.');
+    const preparingAt=Date.now();
+    traceOrder('FORM2_PREPARE_VALIDATE_START');
+    if(!paymentCheckoutAllowed(entry)||!UUID.test(entry.interactionId))
+      throw Error('La solicitud no permite enviar el formulario de pago.');
     const pickup=entry.orderForm?.title==='VALIDACIÓN DE RECOJO';
     if(pickup){
       const ticket=form?.form;
@@ -922,11 +1120,16 @@
     if(entry.paymentConfirmation){
       if(entry.paymentConfirmation.form?.form?.title!==form.form.title)
         throw Error('Este pedido ya tiene otra confirmacion de pago iniciada.');
+      traceOrder('FORM2_PREPARE_REUSED',Date.now()-preparingAt);
       return entry.paymentConfirmation;
     }
+    traceOrder('FORM2_PREPARE_VALIDATED',Date.now()-preparingAt);
+    const baselineAt=Date.now();
+    traceOrder('FORM2_BASELINE_GET_START');
     const response=await nativeRequest({operation:'INTERACTION_STATUS',
       interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
       appId:entry.body.appId,storeId:entry.body.storeId});
+    traceOrder('FORM2_BASELINE_GET_DONE',Date.now()-baselineAt);
     if(Number(response.status)!==200)throw responseError(response,'No se pudo verificar el historial previo al pago');
     const data=response.data||{};
     if(data.interactionId!==entry.interactionId||data.storeId!==entry.body.storeId||
@@ -941,6 +1144,7 @@
     current.paymentConfirmation=confirmation;
     persistInteraction(current);
     entry.paymentConfirmation=confirmation;
+    traceOrder('FORM2_BASELINE_SAVED',Date.now()-preparingAt);
     return confirmation;
   }
   async function sendPaymentConfirmation(entry) {
@@ -953,10 +1157,15 @@
       throw Error('No se pudo verificar si el FORM llego. No se reenviara para evitar duplicados.');
     if(confirmation.status!=='PREPARED')
       throw Error('La confirmacion de pago esta en curso.');
-    if(Date.parse(entry.paymentExpiresAt)<=Date.now())
-      throw Error('El plazo de pago termino.');
+    if(!paymentCheckoutAllowed(entry))
+      throw Error('La solicitud no permite enviar el formulario de pago.');
+    const dispatchAt=Date.now();
+    traceOrder('FORM2_DISPATCH_START');
     confirmation.status='SENDING';persistInteraction(entry);
+    traceOrder('FORM2_DISPATCH_PERSISTED',Date.now()-dispatchAt);
     let response;
+    const formSendAt=Date.now();
+    traceOrder('FORM2_SEND_ATTEMPT');
     try {
       const pickup=entry.orderForm?.title==='VALIDACIÓN DE RECOJO';
       const cash=/^PAGO (AL RECIBIR|DE RESERVA - EFECTIVO)$/.test(confirmation.form.form.title);
@@ -964,7 +1173,9 @@
         interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
         idempotencyKey:confirmation.messageKey,
         body:{appId:entry.body.appId,storeId:entry.body.storeId,...((pickup||cash)?{type:'FORM'}:{}),form:confirmation.form.form}});
+      traceOrder('FORM2_SEND_TO_ACK',Date.now()-formSendAt);
     }catch(error){
+      traceOrder('FORM2_SEND_FAILED',Date.now()-formSendAt);
       // Native contract rejection happens BEFORE the HTTP request. It is safe
       // to correct the APK and retry the same FORM with its original message key.
       // Network errors remain UNCERTAIN: never resend without confirmation.
@@ -986,25 +1197,33 @@
         'El servidor limitó las consultas; el formulario no se envió. Reintenta cuando se habilite':
         'No se pudo certificar el FORM de pago');
     }
+    traceOrder('FORM2_DELIVERED_ACK',Date.now()-formSendAt);
     confirmation.status='SENT';
     confirmation.messageId=response.data.messageId;
+    // The second FORM has its own independent acknowledgement timestamp.
+    if(!Number.isFinite(confirmation.acknowledgedAt))confirmation.acknowledgedAt=Date.now();
+    if(entry.paymentConfirmationRequired===true&&!Number.isFinite(confirmation.deadline))confirmation.deadline=confirmation.acknowledgedAt+entry.paymentConfirmationMinutes*60000;
     persistInteraction(entry);
+    traceOrder('FORM2_ACK_SAVED',Date.now()-dispatchAt);
     return confirmation;
   }
-  async function pollPaymentConfirmation(entry){
+  async function pollPaymentConfirmation(entry,{wsWake=false}={}){
     const confirmation=entry?.paymentConfirmation;
     if(!confirmation||!['SENT','ACCEPTED','REJECTED'].includes(confirmation.status))
       return {decision:null,status:confirmation?.status||'NOT_SENT'};
     if(['ACCEPTED','REJECTED'].includes(confirmation.status))
       return {decision:confirmation.status,status:confirmation.status};
-    const response=await nativeRequest({operation:'INTERACTION_STATUS',
-      interactionId:entry.interactionId,accessKey:entry.idempotencyKey,
-      appId:entry.body.appId,storeId:entry.body.storeId});
+    // Payment and order approval are replies in the SAME authenticated chat.
+    // Reuse concurrent reads without reusing any previous FORM acceptance.
+    const response=await sharedInteractionStatus(entry,{wsWake});
     if(Number(response.status)!==200)throw responseError(response,'No se pudo consultar la validacion de pago');
     const data=response.data||{};
     if(data.interactionId!==entry.interactionId||data.storeId!==entry.body.storeId||
        !Array.isArray(data.agentMessages)||data.agentMessages.some(m=>!m||!UUID.test(m.id)||typeof m.text!=='string'))
       throw Error('El historial de validacion no corresponde a este pedido.');
+    const latest=readInteraction();
+    if(latest?.interactionId!==entry.interactionId||latest.paymentConfirmation?.status!=='SENT')return {decision:null,status:'TERMINAL'};
+    if(Number.isFinite(latest.paymentConfirmation.deadline)&&Date.now()>=latest.paymentConfirmation.deadline){expirePaymentConfirmation(latest);return {decision:null,status:'EXPIRED'};}
     if(data.messagesAvailable!==true)return {decision:null,status:'PENDING'};
     const baseline=new Set(confirmation.baselineIds);
     // Only NEW outbound messages qualify. Never reuse the earlier order approval.
@@ -1182,7 +1401,8 @@
       try{
         const result=await nativeRequest({operation:'INTERACTION_COMMUNICATION_CLOSE',
           interactionId:key,accessKey:item.idempotencyKey,appId:item.appId,
-          storeId:item.storeId,reason:item.reason});
+          storeId:item.storeId,reason:item.reason,
+          background:item.reason==='ORDER_DELIVERED'});
         if(Number(result.status)!==200||result.data?.interactionId!==key||
            result.data?.communicationStatus!=='CLOSED'||
            (item.reason==='CLIENT_CANCELLED'&&result.data?.status!=='CANCELLED'))
@@ -1243,9 +1463,18 @@
        /[\x00-\x09\x0b-\x1f]/.test(text))
       throw Error('Mensaje de chat inválido.');
     if(chatSendInFlight.has(entry.interactionId))throw Error('Espera a que termine el envío anterior.');
-    if(entry.agentDecision!=='ACCEPTED'||entry.status!=='ACCEPTED'||
-       ['CLOSED','RESOLVED'].includes(entry.operationalConversationStatus))
-      throw Error('La conversación no está disponible para enviar mensajes.');
+    // For delivery, immediate pickup and scheduled pickup alike, a local
+    // UI snapshot cannot authorize sending. Check the CURRENT locally
+    // persisted, server-verified commercial decision for the exact order.
+    const live=readInteraction();
+    const latest=live?.interactionId===entry.interactionId?
+      live:readOrderInteraction(entry.interactionId);
+    if(!latest||latest.idempotencyKey!==entry.idempotencyKey||
+       latest.body?.storeId!==entry.body?.storeId||
+       !hasOrderApproval(latest)||
+       ['CLOSED','RESOLVED'].includes(latest.operationalConversationStatus)||
+       isCommunicationCloseConfirmed(entry.interactionId))
+      throw Error('El chat solo permite enviar mensajes después de la aceptación y mientras la conversación esté abierta.');
     chatSendInFlight.add(entry.interactionId);
     try{
       const result=await nativeRequest({operation:'INTERACTION_CHAT_TEXT',
@@ -1261,7 +1490,22 @@
   }
   async function cancelInteraction(entry,{reason='MODIFY'}={}){
     if(!entry||!UUID.test(entry.idempotencyKey))throw Error('No hay solicitud que cancelar.');
-    if(entry.status==='CANCELLED')return {status:'CANCELLED'};
+    // Every server-confirmed customer cancellation persists its own independent
+    // communication-close request BEFORE the caller navigates or clears state.
+    // Never send a close request for an order that was never created remotely.
+    const preserveClose=()=>{
+      if(!UUID.test(entry.interactionId||''))return;
+      try{
+        queueCommunicationClose(entry,'CLIENT_CANCELLED');
+        void flushCommunicationCloses();
+      }catch(error){
+        console.warn('[B3 order] Cancellation close queue unavailable',error?.code||'QUEUE_FAILED');
+      }
+    };
+    if(entry.status==='CANCELLED'){
+      preserveClose();
+      return {status:'CANCELLED'};
+    }
     if(!UUID.test(entry.interactionId)){
       entry.status='CANCELLED';persistInteraction(entry);
       recordActivity(entry,'cancelled_before_send');
@@ -1273,6 +1517,7 @@
       throw responseError(response,'No se pudo notificar la cancelación de la solicitud');
     entry.status='CANCELLED';persistInteraction(entry);
     recordActivity(entry,'cancelled');
+    preserveClose();
     return response.data;
   }
   async function submitOrderSurvey({interactionId,storeId,idempotencyKey,rating,tags,comment}){
@@ -1307,8 +1552,8 @@
   }
   root.b3OrderAvailabilityNativeResponse = onNativeReply;
   root.B3OrderAvailability = Object.freeze({prepare,execute,clear,read,checkConnection,
-    checkAgentAvailability,quoteDelivery,prepareInteraction,createInteraction,sendInteractionMessage,readInteraction,readOrderInteraction,archiveConfirmedInteraction,
-    pollInteraction,newChatMessageKey:uuid,sendCustomerChatText,cancelInteraction,closeCommunication,queueCommunicationClose,flushCommunicationCloses,isCommunicationCloseConfirmed,requestCancelWhenRecovered,registerPersonalDevice,startLocalPaymentWindow,beginPaymentWait,readPaymentWait,
+    expirePaymentConfirmation,paymentCheckoutAllowed,expireOrderAcceptance,hasOrderApproval,applyOrderAcceptancePolicy,checkAgentAvailability,quoteDelivery,prepareInteraction,createInteraction,sendInteractionMessage,readInteraction,readOrderInteraction,archiveConfirmedInteraction,
+    pollInteraction,newChatMessageKey:uuid,sendCustomerChatText,cancelInteraction,closeCommunication,queueCommunicationClose,flushCommunicationCloses,isCommunicationCloseConfirmed,requestCancelWhenRecovered,registerPersonalDevice,setChatPriorityActive,startLocalPaymentWindow,beginPaymentWait,readPaymentWait,
     submitOrderSurvey,readTrackingMessages,uploadPaymentReceipt,preparePaymentConfirmation,sendPaymentConfirmation,pollPaymentConfirmation,
     rejectedStores,markRejectedStore,dismissRejectedInteraction,eraseLocalIdentity});
 })(window);
