@@ -3533,10 +3533,7 @@ function availability(){
    ${heading('Estado de tu solicitud','app')}
    <section class="b3-single-wait-main" aria-live="polite">
     <span class="b3-single-wait-label">POLLOS B3 · DELIVERY</span>
-    <div class="b3-checkout-orbit" aria-hidden="true">
-     <div class="b3-checkout-orbit-core">${brandedWaitIcon('store')}</div>
-     <i class="b3-orbit-particle first"></i><i class="b3-orbit-particle second"></i>
-    </div>
+    <div style="width:min(72vw,240px);margin:12px auto 18px;display:grid;place-items:center"><img src="images/b3_wait_first_form.webp" alt="Pollos B3 · Esperando confirmación" width="567" height="600" style="display:block;width:100%;height:auto;object-fit:contain" onerror="this.onerror=null;this.src='images/pollosb3-header-logo.png'"></div>
     <h2>${esc(title)}</h2>
     <p class="b3-single-wait-detail">${esc(detail)}</p>
     ${firstFormClockHtml(request)}
@@ -3587,7 +3584,7 @@ function availability(){
     ${names.length>1?'<small>Si esta sede rechaza la solicitud, no se enviará automáticamente a otra.</small>':''}
    </div>`:''}
   ${failed?`<div class="notice" role="alert">${esc(deliveryAvailability.message)}</div>`:''}
-  ${waiting?`<div class="b3-checkout-motion" role="status" aria-label="Solicitud activa en validación"><div class="b3-checkout-orbit"><div class="b3-checkout-orbit-core">${brandedWaitIcon('store')}</div><i class="b3-orbit-particle first"></i><i class="b3-orbit-particle second"></i></div><strong>Conectados con la sede</strong><span>La solicitud sigue activa. Puedes continuar usando la aplicación mientras la sede responde.</span><div class="b3-checkout-motion-steps"><b>Enviada</b><b>En validación</b><b>Respuesta</b></div></div>`:''}
+  ${waiting?`<div class="b3-checkout-motion" role="status" aria-label="Solicitud activa en validación"><div style="width:min(72vw,240px);margin:12px auto 18px;display:grid;place-items:center"><img src="images/b3_wait_first_form.webp" alt="Pollos B3 · Esperando confirmación" width="567" height="600" style="display:block;width:100%;height:auto;object-fit:contain" onerror="this.onerror=null;this.src='images/pollosb3-header-logo.png'"></div><strong>Conectados con la sede</strong><span>La solicitud sigue activa. Puedes continuar usando la aplicación mientras la sede responde.</span><div class="b3-checkout-motion-steps"><b>Enviada</b><b>En validación</b><b>Respuesta</b></div></div>`:''}
   ${ready?`<div class="b3-availability-selected">${ic('store',22)}<span><strong>${esc(st.quote.storeName||'Sede disponible')}</strong><small>${st.quote.serverValidated?'Sede y tarifa verificadas por el servidor': 'Delivery referencial · '+Number(st.quote.straightDistanceKm).toFixed(2)+' km en línea recta'}</small></span></div>
    <button class="primary full" data-availability-continue="1">Continuar con mi pedido ${ic('chev',18)}</button>`:''}
   ${!deliveryRequestPending&&['UNAVAILABLE','REJECTED'].includes(status)?
@@ -4152,10 +4149,7 @@ function pickupAgentWaitView(entry,{preparing=false}={}){
  return `<div class="page b3-single-wait">${heading('Validación de recojo','app')}
  <section class="b3-single-wait-main" aria-live="polite" role="status">
   <span class="b3-single-wait-label">POLLOS B3 · PIDE Y RETIRA</span>
-  <div class="b3-checkout-orbit" aria-hidden="true">
-   <div class="b3-checkout-orbit-core">${brandedWaitIcon('store')}</div>
-   <i class="b3-orbit-particle first"></i><i class="b3-orbit-particle second"></i>
-  </div>
+  <div style="width:min(72vw,240px);margin:12px auto 18px;display:grid;place-items:center"><img src="images/b3_wait_first_form.webp" alt="Pollos B3 · Esperando confirmación" width="567" height="600" style="display:block;width:100%;height:auto;object-fit:contain" onerror="this.onerror=null;this.src='images/pollosb3-header-logo.png'"></div>
   <h2>${esc(title)}</h2><p class="b3-single-wait-detail">${esc(detail)}</p>
   ${firstFormClockHtml(entry)}
   <div class="b3-single-wait-progress" aria-label="Progreso de la solicitud">
