@@ -989,15 +989,30 @@ window.addEventListener('b3-order-status-event',event=>{
  console.info('[B3 order timing] ws_hint',payload.type);
  b3FlowTrace(payload.type==='INTERACTION_UPDATED'?'WS_EVENT_UPDATED':'WS_EVENT_SYNC');
  b3ConversationMark(payload.interactionId,'wsEvent');
- // WSS is a notification, not message content. Fetch verified history
- // for exactly the currently opened order's interaction.
- if(chatOverlay&&chatEntry()?.interactionId===payload.interactionId){
-  const id=payload.interactionId;
+ // WSS signals a change; only authenticated status can prove a new reply.
+ // Watch the currently opened chat, or the current accepted order when
+ // the chat overlay is closed, so the floating button can show unread.
+ const openedChat=chatOverlay?chatEntry():null;
+ const activeChat=window.B3OrderAvailability?.readInteraction?.();
+ const showingChat=openedChat?.interactionId===payload.interactionId;
+ const eligibleBackground=!chatOverlay&&activeChat?.interactionId===payload.interactionId&&
+  activeChat.status==='ACCEPTED'&&activeChat.agentDecision==='ACCEPTED'&&
+  !['CLOSED','RESOLVED'].includes(activeChat.operationalConversationStatus)&&
+  !b3ChatClosedByServer.has(payload.interactionId)&&
+  !b3TerminalChatIds.has(payload.interactionId);
+ if(showingChat||eligibleBackground){
+  const id=payload.interactionId,realtime=payload.type==='INTERACTION_UPDATED';
   if(!b3ChatEventTimers.has(id)){
    b3ChatEventTimers.set(id,setTimeout(()=>{
     b3ChatEventTimers.delete(id);
-    if(chatOverlay&&chatEntry()?.interactionId===id)void fetchOrderChatMessages(id,{wsWake:true});
-   },250));
+    const opened=chatOverlay?chatEntry():null;
+    const current=window.B3OrderAvailability?.readInteraction?.();
+    if(opened?.interactionId===id||
+      !chatOverlay&&current?.interactionId===id&&current.status==='ACCEPTED'&&
+      current.agentDecision==='ACCEPTED'&&!b3TerminalChatIds.has(id))
+     void fetchOrderChatMessages(id,{wsWake:true,realtime,
+       background:!chatOverlay&&!realtime});
+   },220));
   }
  }
  const entry=window.B3OrderAvailability?.readInteraction?.();
@@ -4316,7 +4331,7 @@ function readVerifiedChatState(entry,{background=false,wsWake=false}={}){
  // A second promise cache masked WebSocket priority upgrades.
  return api.readTrackingMessages(entry,{background,wsWake});
 }
-async function fetchOrderChatMessages(id,{background=false,wsWake=false}={}){
+async function fetchOrderChatMessages(id,{background=false,wsWake=false,realtime=false}={}){
  const api=window.B3OrderAvailability;
  const entry=chatEntry();
  if(entry?.interactionId!==id)return;
@@ -4334,7 +4349,10 @@ async function fetchOrderChatMessages(id,{background=false,wsWake=false}={}){
  b3ChatStatusInFlight.add(id);
  try{
   const result=await readVerifiedChatState(entry,{background,wsWake});
-  if(result.available===true)b3ChatReceived.set(id,result.messages);
+  if(result.available===true){
+   b3ChatReceived.set(id,result.messages);
+   observeVerifiedAdvisorMessages(entry,result.messages,{realtime});
+  }
   observeChatConversationState(id,result.conversationState);
   // The chat has already received the authenticated status response used by
   // normal approval polling. Reuse it rather than waiting for a second GET.
