@@ -466,6 +466,24 @@ public class MainActivity extends Activity {
         }
         // Explicit finite enums: only operation, wait category, request count
         // and timing. Never emit customer/order identifiers or HTTP bodies.
+        // One short native haptic per newly verified advisor reply batch.
+        // AndroidManifest already grants VIBRATE. The JS caller deduplicates
+        // by server message ID and invokes this only while the app is visible.
+        private long lastAdvisorChatVibrationAt=0;
+        @JavascriptInterface public void vibrateChatReply(){
+            runOnUiThread(()->{
+                long now=android.os.SystemClock.elapsedRealtime();
+                if(now-lastAdvisorChatVibrationAt<700)return;
+                lastAdvisorChatVibrationAt=now;
+                android.os.Vibrator vibrator=(android.os.Vibrator)getSystemService(
+                    android.content.Context.VIBRATOR_SERVICE);
+                if(vibrator==null||!vibrator.hasVibrator())return;
+                if(android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.O)
+                    vibrator.vibrate(android.os.VibrationEffect.createOneShot(
+                        170,android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+                else vibrator.vibrate(170);
+            });
+        }
         @JavascriptInterface public void orderTrafficDiagnostic(String operation,String stage,int used,long metricMs){
             if(operation==null||!operation.matches(
                 "AGENT_AVAILABILITY|INTERACTION_CREATE|INTERACTION_MESSAGE|INTERACTION_CHAT_TEXT|"+
