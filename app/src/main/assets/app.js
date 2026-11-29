@@ -2571,7 +2571,18 @@ async function refreshLiveTracking({manual=false}={}){
   const result=await api.readTrackingMessages(entry,{background});
   if(!result.available)return;
   observeChatConversationState(order.interactionId,result.conversationState);
-  const messages=result.messages;
+  applyVerifiedTrackingMessages(order,result.messages);
+ }catch(error){
+  nextDelay=error?.httpStatus===429?65000:15000;
+ }finally{
+  trackingPollBusy=false;
+  trackingRoundRobin++;
+  if(visibleLiveOrder())scheduleLiveTracking(nextDelay);
+ }
+}
+
+function applyVerifiedTrackingMessages(order,messages){
+ if(!order||order.paymentStatus!=='ACCEPTED'||order.status==='DELIVERED'||!Array.isArray(messages))return;
   // Prefer the verified payment-approval message as chronology barrier.
   const approvalId=order.paymentAgentMessageId;
   const approvalIndex=messages.findIndex(m=>m.id===approvalId);
@@ -2608,13 +2619,6 @@ async function refreshLiveTracking({manual=false}={}){
     void closeDeliveredOrderCommunication(order);
    }
   }
- }catch(error){
-  nextDelay=error?.httpStatus===429?65000:15000;
- }finally{
-  trackingPollBusy=false;
-  trackingRoundRobin++;
-  if(visibleLiveOrder())scheduleLiveTracking(nextDelay);
- }
 }
 
 let deliveredCloseRecoveryLast=0;
@@ -4350,7 +4354,7 @@ function readVerifiedChatState(entry,{background=false,wsWake=false,chatNotifica
 async function fetchOrderChatMessages(id,{background=false,wsWake=false,realtime=false,chatNotification=false}={}){
  const api=window.B3OrderAvailability;
  const entry=chatEntry();
- if(entry?.interactionId!==id)return;
+ if(entry?.interactionId!==id||terminalOrderChat(id))return;
  // The conversation is already established, but there is no first agent
  // response to fetch before the opening FORM has been acknowledged.
  if(entry.messageDelivered!==true&&entry.messageDeliveryUncertain!==true&&
@@ -4367,7 +4371,9 @@ async function fetchOrderChatMessages(id,{background=false,wsWake=false,realtime
   const result=await readVerifiedChatState(entry,{background,wsWake,chatNotification});
   if(result.available===true){
    b3ChatReceived.set(id,result.messages);
-   observeVerifiedAdvisorMessages(entry,result.messages,{realtime});
+   const order=st.orders?.find(o=>o?.interactionId===id);
+   applyVerifiedTrackingMessages(order,result.messages);
+   if(!terminalOrderChat(id))observeVerifiedAdvisorMessages(entry,result.messages,{realtime});
   }
   observeChatConversationState(id,result.conversationState);
   // The chat has already received the authenticated status response used by
@@ -4394,7 +4400,7 @@ async function fetchOrderChatMessages(id,{background=false,wsWake=false,realtime
  finally{
   b3ChatStatusInFlight.delete(id);
   if(chatEntry()?.interactionId===id)refreshChatTimeline();
-  if(b3ChatPendingRefresh.delete(id)){
+  if(b3ChatPendingRefresh.delete(id)&&!terminalOrderChat(id)){
    const opened=chatOverlay?chatEntry():null;
    const current=window.B3OrderAvailability?.readInteraction?.();
    if(opened?.interactionId===id||!chatOverlay&&current?.interactionId===id&&
@@ -4407,6 +4413,9 @@ async function fetchOrderChatMessages(id,{background=false,wsWake=false,realtime
 let b3ChatBusy=false;
 const b3ChatClosedByServer=new Set();
 const b3TerminalChatIds=new Set();
+function terminalOrderChat(id){
+ return !!id&&(b3TerminalChatIds.has(id)||!!st.orders?.some(o=>o?.interactionId===id&&['DELIVERED','CANCELLED'].includes(o.status)));
+}
 // Keep the terminal chat readable, but stop its socket without touching
 // another order's currently active conversation.
 function finishTerminalOrderCommunication(interactionId){
@@ -4417,7 +4426,10 @@ function finishTerminalOrderCommunication(interactionId){
  const timer=b3ChatEventTimers.get(interactionId);
  if(timer!==undefined){clearTimeout(timer);b3ChatEventTimers.delete(interactionId)}
  b3ChatPendingRefresh.delete(interactionId);
- if(chatOverlay&&chatEntry()?.interactionId===interactionId)refreshChatTimeline();
+ if(chatOverlay&&chatEntry()?.interactionId===interactionId){
+  if(b3ChatFallbackTimer!==null){clearInterval(b3ChatFallbackTimer);b3ChatFallbackTimer=null}
+  refreshChatTimeline();
+ }
  syncOrderSocket(window.B3OrderAvailability?.readInteraction?.());
 }
 function chatWritable(entry){
@@ -4563,7 +4575,7 @@ function chatStatusLine(){
  if(entry.status==='REJECTED'||entry.agentDecision==='REJECTED')return 'Productos del pedido no confirmados';
  if(entry.agentDecision==='ACCEPTED'){
   const associated=st.orders?.find(o=>o?.interactionId===entry.interactionId);
-  if(associated?.status==='DELIVERED')return 'Pedido entregado · Historial de conversación';
+  if(associated?.status==='DELIVERED')return 'Pedido entregado · Conversación finalizada';
   if(entry.paymentConfirmation?.status==='ACCEPTED')return 'Pedido confirmado · Atención de la sede';
   if(entry.paymentExpiresAt)return 'Solicitud aceptada · Revisa tu pedido';
   if(entry.body?.customer&&entry.messageDelivered!==true)
@@ -4637,11 +4649,11 @@ function openChatOverlay(id=null){
  markChatRepliesSeen(entry?.interactionId);
  window.B3OrderAvailability?.setChatPriorityActive?.(chatWritable(entry));
  syncOrderSocket(window.B3OrderAvailability?.readInteraction?.());
- if(entry?.interactionId)void fetchOrderChatMessages(entry.interactionId,{wsWake:true});
+ if(entry?.interactionId&&!terminalOrderChat(entry.interactionId))void fetchOrderChatMessages(entry.interactionId,{wsWake:true});
  // WSS drives replies; sparse fallback recovers missed notifications
  // without exhausting the shared GET/POST counter before customer text.
  if(b3ChatFallbackTimer!==null)clearInterval(b3ChatFallbackTimer);
- b3ChatFallbackTimer=setInterval(()=>{
+ if(!terminalOrderChat(entry?.interactionId))b3ChatFallbackTimer=setInterval(()=>{
   const active=chatOverlay?chatEntry():null;
   if(active?.interactionId&&document.visibilityState==='visible')
    void fetchOrderChatMessages(active.interactionId,{background:true});
