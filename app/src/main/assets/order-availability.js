@@ -174,6 +174,12 @@
         Math.max(0,Math.min(300000,Math.round(Number(metricMs)||0))));
     }catch(_){}
   }
+  function announceChatPostState(action,state){
+    if(action.operation!=='INTERACTION_CHAT_TEXT')return;
+    try{
+      root.dispatchEvent(new root.CustomEvent('b3-chat-send-traffic',{detail:{state}}));
+    }catch(_){}
+  }
   async function waitForTrafficBudget(action){
     if(!TRAFFIC_OPS.has(action.operation))return;
     const statusRead=action.operation==='INTERACTION_STATUS';
@@ -214,6 +220,7 @@
         // metricMs is estimated remaining wait here; ADMITTED is actual wait.
         traceTraffic(action,reason,rows.length,next-now);
         traceNetwork(action,'BUDGET_BLOCKED',next-now);
+        announceChatPostState(action,'QUEUED');
         lastBlockedUntil=next;lastAllowance=allowance;
       }
       // Periodic wake permits a waiting GET to adopt WebSocket priority,
@@ -246,6 +253,7 @@
       if(budgetWaitMs>=200)
         console.info('[B3 order timing] traffic_budget_wait',action.operation,budgetWaitMs+'ms');
       const sentAt=Date.now();
+      announceChatPostState(action,'HTTP_START');
       traceNetwork(action,'HTTP_START',sentAt-queuedAt);
       try{
         const response=await nativeRequestRaw(action);
