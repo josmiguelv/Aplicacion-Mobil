@@ -241,6 +241,8 @@ let publishedRevision=0;
 let catalogRequestFinished=false;
 let publishedPaymentImages={};
 let publishedPaymentWaitMinutes=10;
+let publishedOrderAcceptance={enabled:true,minutes:null};
+let publishedPaymentTimeEnabled=true;
 let publishedReminderCount=2;
 let receiptPreviewUrl='';
 let receiptFileSelected=false;
@@ -474,6 +476,8 @@ async function fetchConfig({strict=false}={}){
   const revisionChanged=st.configReady&&publishedRevision!==c.revision;
   publishedRevision=c.revision;
   publishedPaymentImages=c.paymentImages&&typeof c.paymentImages==='object'?c.paymentImages:{};
+  publishedOrderAcceptance={enabled:c.orderAcceptance?.enabled!==false,minutes:Number.isInteger(c.orderAcceptance?.minutes)&&c.orderAcceptance.minutes>0?c.orderAcceptance.minutes:null};
+  publishedPaymentTimeEnabled=c.paymentTimeEnabled!==false;
   publishedPaymentWaitMinutes=Number.isInteger(c.paymentWaitMinutes)&&c.paymentWaitMinutes>0?c.paymentWaitMinutes:10;
   publishedReminderCount=Number.isInteger(c.reminderCount)&&c.reminderCount>=0?c.reminderCount:2;
   shops.splice(0,shops.length,...c.stores.map(x=>({...x,addr:x.address,radiusKm:x.radiusKm==null&&x.radius_km==null?null:Number(x.radiusKm??x.radius_km),deliveryFeePen:x.deliveryFeePen,consultOrderAvailability:typeof (x.consultOrderAvailability??x.consult_order_availability)==='boolean'?(x.consultOrderAvailability??x.consult_order_availability):null,reservation_enabled:x.reservationSettings?.enabled===true,reservationPreparationMinutes:x.reservationSettings?.preparationMinutes??null})));
