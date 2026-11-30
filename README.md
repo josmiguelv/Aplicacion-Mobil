@@ -1,6 +1,6 @@
 # Pollos B3 — aplicación móvil Android
 
-Documentación vigente al 29/11/2026. Repositorio de Android únicamente: `josmiguelv/Aplicacion-Mobil`.
+Documentación vigente al 30/11/2026. Repositorio de Android únicamente: `josmiguelv/Aplicacion-Mobil`.
 
 ## Rama de desarrollo
 `feat/b3-android-agent-chat-images-20261129`. El merge `1976685` reúne los 131 commits exclusivos de FORM/UX y los 7 del chat de imágenes. No desarrollar en ramas históricas ni fusionar Compose con WebView. No modificar TU VERSO, Integrador ni Administrador Web desde este repositorio.
@@ -28,6 +28,8 @@ $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 Usar `-e` para emulador o `-s SERIAL` si hay varios dispositivos. No desinstalar salvo necesidad: se perderían datos locales. No utilizar force pull/reset para resolver cambios locales.
 
 ## Integración y operación
+
+Contrato detallado vigente del cliente: [API del Integrador](docs/INTEGRADOR_API.md). Incluye inventario REST/WSS, autenticación, ACK, formularios, pagos, chat bidireccional, cierre y diagnóstico. El primer FORM y el chat de texto usan `/interactions/{id}/message` (singular). El cierre admite CLIENT_CANCELLED y ORDER_DELIVERED; las causas comerciales deben mapearse sin inventar razones de protocolo.
 Origen único fijo: `https://integrador.integra-b2g.com`, definido en app/build.gradle y leído por AndroidBridge. No usar B3_API_BASE en .env. .env opcional exclusivamente para el identificador público B3_GOOGLE_WEB_CLIENT_ID. Sin secretos S2S en el APK. La configuración publicada es fuente única de sedes, catálogo, horarios, cobertura, promociones, métodos y temporizadores. No inventar información comercial.
 
 - GET /api/v1/mobile/config?appId=com.integrab2g.pollosb3.
@@ -36,7 +38,7 @@ Origen único fijo: `https://integrador.integra-b2g.com`, definido en app/build.
 - Crear interacción y enviar primer FORM como operaciones distintas. Confirmar ACK real antes de considerar formulario entregado. Aceptación/rechazo se deriva de respuestas verificadas; si orderAcceptance está deshabilitado, el código permite aprobación por política publicada tras ACK, sin inventar mensaje del agente.
 - Pago: segundo FORM independiente, historial previo como baseline, claves idempotentes propias. Comprobante JPG/PNG, máximo 4 MB según UI; URL HTTPS firmada. Efectivo no requiere comprobante ni equivale a dinero cobrado. No reenviar automáticamente cuando resultado de transporte sea incierto.
 - Temporizadores: primer FORM tras ACK; segundo FORM tras su ACK, no durante selección del método. Configuración publicada orderAcceptance, paymentTimeEnabled, paymentWaitMinutes. No reiniciar por render. La aprobación automática del segundo FORM con paymentTimeEnabled=false requiere validación/cierre pendiente.
-- Chat: texto cliente/agente, prioridad y coalescencia de GET, orden estable, avisos y vibración; imágenes del agente con type IMAGE y URL firmada del origen api.tuverso.integra-b2g.com. Ampliación local. No aceptar URL arbitraria ni registrar firma en logs. El contrato no acredita envío de adjuntos genéricos desde cliente.
+- Chat: texto cliente/agente, prioridad y coalescencia de GET, orden estable, avisos y vibración; imágenes del agente con type IMAGE y URL firmada del origen api.tuverso.integra-b2g.com. Ampliación local. No aceptar URL arbitraria ni registrar firma en logs. El cliente ya implementa envío independiente de imágenes por POST /interactions/{id}/chat-image (binario hasta 5 MiB); no acredita adjuntos genéricos ni certificación extremo a extremo.
 - Seguimiento: estados verificados, histórico local, cierre de comunicación, favoritos y encuesta opcional. No considerar estado técnico de interacción como aceptación comercial.
 - Seguridad: X-Order-Access-Key e Idempotency-Key según contrato; no publicar claves, datos de cliente ni comprobantes. Mantener validaciones y no crear pedidos duplicados.
 
@@ -70,4 +72,4 @@ Verificar en dos celulares: Delivery/Recojo/reserva, aceptación/rechazo, expira
 Diagnóstico: B3OrderTrace, B3TrafficAudit, B3FormAudit y mensajes de consola sin PII. Conservar logs de etapas/tiempos, no cuerpos ni credenciales.
 
 ## Historial
-README_V11_INTEGRATION.md describe fases históricas; no usar como contrato actual. El historial Git conserva especificaciones anteriores. La documentación vigente y las pruebas actuales prevalecen sobre descripciones de demo antiguas. Ver también AGENTS.md para reglas de cambios.
+README_V11_INTEGRATION.md describe fases históricas; no usar como contrato actual. El historial Git conserva especificaciones anteriores. La documentación vigente y las pruebas actuales prevalecen sobre descripciones de demo antiguas. Ver también [AGENTS.md](AGENTS.md) para reglas de cambios y [docs/INTEGRADOR_API.md](docs/INTEGRADOR_API.md) para el contrato de integración. La actualización documental no certifica backend ni pruebas físicas.
