@@ -1204,3 +1204,12 @@ html,body,#app{min-width:0;width:100%;overflow-x:clip}
 .b3-store-mode-info small{font-size:11px;font-weight:450;color:#777;}
 .b3-store-mode-badge{font-size:10px;font-weight:750;color:#666;background:#f2f2f2;border-radius:12px;padding:5px 8px;white-space:nowrap;}
 .b3-store-mode-badge.enabled{background:#e9f7ed;color:#19753b;}
+
+/* Reservation selection only: no premature booking summary. */
+.b3-reservation-picker .sub{margin-bottom:20px;}
+.b3-reservation-date-card{border:1px solid #ece6e4;border-radius:18px;padding:16px;margin:0 0 18px;background:#fff;}
+.b3-reservation-date-card label{display:block;font-weight:800;margin:0;}
+.b3-reservation-date-card input{display:block;width:100%;box-sizing:border-box;margin-top:10px;}
+.b3-reservation-date-note{display:flex;align-items:flex-start;gap:8px;color:#716865;font-size:12px;line-height:1.5;margin:14px 0 0;}
+.b3-reservation-date-note svg{flex-shrink:0;margin-top:2px;}
+.b3-reservation-picker .b3-reservation-now{margin-top:10px;min-height:46px;}
