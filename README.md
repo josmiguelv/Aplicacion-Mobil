@@ -2,12 +2,15 @@
 
 Documentación vigente al 30/11/2026. Repositorio de Android únicamente: `josmiguelv/Aplicacion-Mobil`.
 
-## Rama de desarrollo
+## Candidato de publicación Google Play
+Esta rama es `release/pollos-b3-playstore-v1`, separada de desarrollo. Consultar [guía de publicación](docs/PLAYSTORE_RELEASE.md), [firma](docs/SIGNING_GUIDE.md), [seguridad de datos](docs/DATA_SAFETY.md), [pruebas](docs/RELEASE_TESTING.md), [ficha comercial](docs/PLAYSTORE_LISTING.md) y [cambios](CHANGELOG.md). No es una versión certificada todavía. API 36, AGP 8.10.1, Gradle 8.11.1; release requiere firma, URLs legales públicas y OAuth Web Client ID. Usar `scripts/prepare-playstore.ps1`; no subir un build sin QA. 
+
+## Rama de desarrollo (base de esta rama Release)
 `feat/b3-android-agent-chat-images-20261129`. El merge `1976685` reúne los 131 commits exclusivos de FORM/UX y los 7 del chat de imágenes. No desarrollar en ramas históricas ni fusionar Compose con WebView. No modificar TU VERSO, Integrador ni Administrador Web desde este repositorio.
 
 ## Arquitectura y compilación
-- Android nativo Java + WebView, assets HTML/CSS/JS empaquetados; JDK 17, Gradle 8.11.1, SDK 35, AGP 8.7.3.
-- App ID `com.integrab2g.pollosb3`, minSdk 24, targetSdk 35.
+- Android nativo Java + WebView, assets HTML/CSS/JS empaquetados; JDK 17, Gradle 8.11.1, SDK 36, AGP 8.10.1 en Release.
+- App ID `com.integrab2g.pollosb3`, minSdk 24, targetSdk 36 en Release; versionCode 23, versionName 1.0.0.
 - `MainActivity.java`: puente nativo, transporte HTTPS, selector de comprobante, autenticación Google, ubicación, vibraciones y notificaciones.
 - `app.js`: catálogo, navegación, checkout, recuperación, chat, seguimiento y UX.
 - `order-availability.js`: persistencia de interacciones, idempotencia, lectura autenticada, prioridad de tráfico, cierre, FORM y pago.
@@ -17,8 +20,8 @@ Documentación vigente al 30/11/2026. Repositorio de Android únicamente: `josmi
 
 ```powershell
 git fetch origin
-git switch feat/b3-android-agent-chat-images-20261129
-git pull --ff-only origin feat/b3-android-agent-chat-images-20261129
+git switch release/pollos-b3-playstore-v1
+git pull --ff-only origin release/pollos-b3-playstore-v1
 .\gradlew.bat assembleDebug
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 & $adb devices
@@ -30,7 +33,7 @@ Usar `-e` para emulador o `-s SERIAL` si hay varios dispositivos. No desinstalar
 ## Integración y operación
 
 Contrato detallado vigente del cliente: [API del Integrador](docs/INTEGRADOR_API.md). Incluye inventario REST/WSS, autenticación, ACK, formularios, pagos, chat bidireccional, cierre y diagnóstico. El primer FORM y el chat de texto usan `/interactions/{id}/message` (singular). El cierre admite CLIENT_CANCELLED y ORDER_DELIVERED; las causas comerciales deben mapearse sin inventar razones de protocolo.
-Origen único fijo: `https://integrador.integra-b2g.com`, definido en app/build.gradle y leído por AndroidBridge. No usar B3_API_BASE en .env. .env opcional exclusivamente para el identificador público B3_GOOGLE_WEB_CLIENT_ID. Sin secretos S2S en el APK. La configuración publicada es fuente única de sedes, catálogo, horarios, cobertura, promociones, métodos y temporizadores. No inventar información comercial.
+Origen único fijo: `https://integrador.integra-b2g.com`, definido en app/build.gradle y leído por AndroidBridge. No usar B3_API_BASE en .env. .env opcional exclusivamente para el identificador público B3_GOOGLE_WEB_CLIENT_ID. En Release las URLs legales se configuran por entorno o propiedades Gradle; credenciales de firma exclusivamente locales y fuera de Git. Sin secretos S2S en el APK. La configuración publicada es fuente única de sedes, catálogo, horarios, cobertura, promociones, métodos y temporizadores. No inventar información comercial.
 
 - GET /api/v1/mobile/config?appId=com.integrab2g.pollosb3.
 - Delivery: dirección, geocodificación, candidatos y tarifas estimadas; seleccionar sede mediante aprobación y conservar cotización ya calculada. Distancia recta no equivale a recorrido vial.
@@ -49,7 +52,7 @@ Splash de 3 s nominal, progreso visual hasta 95% mientras carga y 100% al estar 
 - b3_wait_payment.webp
 - b3_payment_confirmed.webp
 
-Estos cuatro binarios estaban pendientes de subir al cierre de la consolidación; comprobar presencia en Git, no confundir código integrado con recurso disponible.
+Los cuatro WebP no se encontraron en Git al preparar Release; se conserva la marca existente como respaldo visual. Subir los originales aprobados antes de certificar el diseño final.
 
 ## Pruebas y CI
 Node 22. Elegir pruebas según el cambio; no ejecutar toda la lista por defecto.
