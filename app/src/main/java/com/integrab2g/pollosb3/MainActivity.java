@@ -75,6 +75,7 @@ public class MainActivity extends Activity {
     private String pendingNotificationId = "";
     private final ExecutorService reservationHttpExecutor = Executors.newSingleThreadExecutor();
     private WebView web;
+    private android.widget.FrameLayout releaseRoot;
     private WebViewAssetLoader assetLoader;
     private LocationManager locationManager;
     private LocationListener currentListener;
@@ -521,11 +522,22 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void setSplash(final boolean splash) {
             runOnUiThread(() -> {
-                getWindow().setStatusBarColor(splash ? Color.rgb(16, 11, 8) : Color.WHITE);
-                getWindow().setNavigationBarColor(splash ? Color.rgb(16, 11, 8) : Color.WHITE);
-                getWindow().getDecorView().setSystemUiVisibility(
-                    splash ? 0 : (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
-                );
+                int background = splash ? Color.rgb(16, 11, 8) : Color.WHITE;
+                if (releaseRoot != null) releaseRoot.setBackgroundColor(background);
+                if (Build.VERSION.SDK_INT >= 35) {
+                    android.view.WindowInsetsController controller = getWindow().getInsetsController();
+                    if (controller != null) {
+                        int bars = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
+                            android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                        controller.setSystemBarsAppearance(splash ? 0 : bars, bars);
+                    }
+                } else {
+                    getWindow().setStatusBarColor(background);
+                    getWindow().setNavigationBarColor(background);
+                    getWindow().getDecorView().setSystemUiVisibility(
+                        splash ? 0 : (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
+                    );
+                }
             });
         }
 
@@ -809,6 +821,30 @@ public class MainActivity extends Activity {
                 if (message == null || message.length() > 350 || !message.startsWith("Hola, estoy interesado(a) en trabajar en Pollos B3.")) return;
                 startActivity(new Intent(Intent.ACTION_VIEW, uri));
             } catch (Exception ignored) { }
+        }
+        // Only the two developer-configured legal URLs can leave the bundled app.
+        private String legalPage(String page) {
+            if ("privacy".equals(page)) return getString(R.string.b3_privacy_policy_url);
+            if ("deletion".equals(page)) return getString(R.string.b3_account_deletion_url);
+            return "";
+        }
+        @JavascriptInterface public boolean hasLegalPage(String page) {
+            return !legalPage(page).isEmpty();
+        }
+        @JavascriptInterface public void openLegalPage(String page) {
+            final String url = legalPage(page);
+            if (url.isEmpty()) return;
+            runOnUiThread(() -> {
+                try {
+                    Uri uri = Uri.parse(url);
+                    if (!"https".equals(uri.getScheme()) || uri.getHost() == null ||
+                        uri.getUserInfo() != null || uri.getFragment() != null) return;
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                } catch (Exception ignored) {
+                    android.widget.Toast.makeText(MainActivity.this,
+                        "No se pudo abrir la página. Intenta nuevamente.", android.widget.Toast.LENGTH_LONG).show();
+                }
+            });
         }
         /** Open an HTTPS complaints book or official consumer guidance outside the WebView. */
         @JavascriptInterface public void openComplaintsBook(String url) {
@@ -1530,6 +1566,7 @@ public class MainActivity extends Activity {
             }
         }
         if(marketingEnabled())FirebaseMessaging.getInstance().subscribeToTopic(MARKETING_TOPIC);
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(16, 11, 8));
         assetLoader = new WebViewAssetLoader.Builder()
@@ -1580,7 +1617,7 @@ public class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         // Defense in depth for the bundled app: block risky browsing capabilities.
-        settings.setSafeBrowsingEnabled(true);
+        if (Build.VERSION.SDK_INT >= 26) settings.setSafeBrowsingEnabled(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
         // Keep content URI access for the existing Android payment-proof picker.
@@ -1598,7 +1635,29 @@ public class MainActivity extends Activity {
         settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         web.addJavascriptInterface(new Bridge(), "AndroidBridge");
-        setContentView(web);
+        if (Build.VERSION.SDK_INT >= 35) {
+            // Android 15+ enforces edge-to-edge for this target. Keep the local
+            // checkout and chat clear of system bars, cutouts and the keyboard.
+            getWindow().setDecorFitsSystemWindows(false);
+            getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            releaseRoot = new android.widget.FrameLayout(this);
+            releaseRoot.setBackgroundColor(Color.rgb(16, 11, 8));
+            releaseRoot.addView(web, new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+            releaseRoot.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets safe = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars() |
+                    android.view.WindowInsets.Type.displayCutout() |
+                    android.view.WindowInsets.Type.ime());
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                return android.view.WindowInsets.CONSUMED;
+            });
+            setContentView(releaseRoot);
+            releaseRoot.requestApplyInsets();
+        } else {
+            setContentView(web);
+        }
         web.loadUrl(LOCAL_APP_URL);
     }
     @Override public void onBackPressed() {
