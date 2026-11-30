@@ -30,21 +30,73 @@ if (googleClientId && !(googleClientId ==~ /[0-9]+-[A-Za-z0-9_-]+\.apps\.googleu
     throw new GradleException('B3_GOOGLE_WEB_CLIENT_ID debe ser un OAuth Client ID tipo Web válido.')
 }
 
+// Public legal URLs and private upload signing are configured locally, never committed.
+def setting = { String name -> (project.findProperty(name) ?: System.getenv(name) ?: '').toString().trim() }
+def legalUrl = { String name ->
+    def value = setting(name)
+    if (value) {
+        def parsed = new URI(value)
+        if (parsed.scheme != 'https' || !parsed.host || parsed.userInfo || parsed.fragment)
+            throw new GradleException(name + ' must be a public HTTPS URL.')
+    }
+    return value
+}
+def privacyUrl = legalUrl('B3_PRIVACY_POLICY_URL')
+def deletionUrl = legalUrl('B3_ACCOUNT_DELETION_URL')
+def signingNames = ['B3_UPLOAD_KEYSTORE','B3_UPLOAD_STORE_PASSWORD','B3_UPLOAD_KEY_ALIAS','B3_UPLOAD_KEY_PASSWORD']
+def upload = signingNames.collectEntries { [(it): setting(it)] }
+def hasSigning = signingNames.every { upload[it] }
+if (signingNames.any { upload[it] } && !hasSigning)
+    throw new GradleException('Upload signing is incomplete; configure all four B3_UPLOAD_* values locally.')
+if (hasSigning && !rootProject.file(upload.B3_UPLOAD_KEYSTORE).isFile())
+    throw new GradleException('Upload keystore file not found.')
+
 android {
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        if (hasSigning) {
+            uploadRelease {
+                storeFile rootProject.file(upload.B3_UPLOAD_KEYSTORE)
+                storePassword upload.B3_UPLOAD_STORE_PASSWORD
+                keyAlias upload.B3_UPLOAD_KEY_ALIAS
+                keyPassword upload.B3_UPLOAD_KEY_PASSWORD
+            }
+        }
+    }
+    buildTypes {
+        release {
+            debuggable false
+            // Keep shrinking disabled until native bridge and full release regression are certified.
+            minifyEnabled false
+            shrinkResources false
+            if (hasSigning) signingConfig signingConfigs.uploadRelease
+        }
+    }
     namespace 'com.integrab2g.pollosb3'
-    compileSdk 35
+    compileSdk 36
 
     defaultConfig {
         applicationId 'com.integrab2g.pollosb3'
         minSdk 24
-        targetSdk 35
-        versionCode 22
-        versionName '1.12.0-b3-payment-status'
+        targetSdk 36
+        versionCode 23
+        versionName '1.0.0'
 
         // One origin for all Android API calls (catalog, quotes, orders, FORM, notifications).
         resValue 'string', 'b3_api_base', apiBase
         resValue 'string', 'b3_notifications_api_base', apiBase
         resValue 'string', 'b3_google_web_client_id', googleClientId
+        resValue 'string', 'b3_privacy_policy_url', privacyUrl
+        resValue 'string', 'b3_account_deletion_url', deletionUrl
+    }
+}
+
+ // Fail closed for publishable builds; lint/debug can run before credentials exist.
+gradle.taskGraph.whenReady { graph ->
+    if (graph.allTasks.any { it.project == project && it.name in ['bundleRelease','assembleRelease','packageRelease','packageReleaseBundle'] }) {
+        if (!hasSigning) throw new GradleException('Release requires a local upload keystore and credentials.')
+        if (!privacyUrl || !deletionUrl) throw new GradleException('Release requires published privacy and account deletion HTTPS URLs.')
+        if (!googleClientId) throw new GradleException('Release requires the public Google Web OAuth client ID.')
     }
 }
 
