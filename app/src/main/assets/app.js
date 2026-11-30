@@ -3495,7 +3495,7 @@ function availability(){
    ${heading('Opciones para tu pedido','app')}
    <section class="b3-fulfillment-outcome-card" role="status">
     <span class="b3-fulfillment-outcome-kicker">POLLOS B3 · TU PEDIDO</span>
-    <div class="b3-fulfillment-outcome-icon">${unavailable?'<img src="images/pollosb3-header-logo.png" alt="Pollos B3" width="96" height="96">':ic('store',30)}</div>
+    <div class="b3-fulfillment-outcome-icon">${unavailable?'<img src="images/b3_delivery_unavailable.webp" alt="Pollos B3: Delivery no disponible por ahora" width="720" height="720" onerror="this.onerror=null;this.src=&quot;images/pollosb3-header-logo.png&quot;;this.classList.add(&quot;b3-outcome-fallback&quot;)">':ic('store',30)}</div>
     <h2>${esc(headingText)}</h2>
     <p>${esc(unavailable&&deliveryAvailability.reason==='NO_AGENTS'?'Por el momento no encontramos una sede disponible para atender tu Delivery. Puedes elegir recojo en tienda o intentarlo más tarde.':deliveryAvailability.message||'Puedes revisar otras formas de recibir tu pedido.')}</p>
     <div class="b3-fulfillment-outcome-info">${ic('cart',17)}
