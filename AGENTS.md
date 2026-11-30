@@ -17,3 +17,7 @@
 - Cambios de código Android: sintaxis pertinente y compilación APK; los cambios compartidos pueden requerir varias suites focalizadas.
 - Suite integral: certificación de release, cambios transversales o solicitud expresa. Los fallos de suites ajenas se documentan y tratan por separado; nunca se ocultan ni se declaran aprobados.
 - Registrar en cada entrega qué archivos cambiaron, qué pruebas se ejecutaron, resultados y alcance no verificado.
+
+## Mantenimiento del contrato de integración
+- Actualizar [docs/INTEGRADOR_API.md](docs/INTEGRADOR_API.md) junto con README cuando cambien rutas, métodos, campos, headers, ACK, WSS, límites de medios o estados. Contrastar MainActivity.java y order-availability.js antes de documentar; separar contrato observado de comportamiento certificado en producción.
+- No confundir imagen de chat con comprobante; no introducir secretos S2S en Android. Documentar mapeos de cierre y conservar pendientes de validación.
