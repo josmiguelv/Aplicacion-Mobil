@@ -425,10 +425,11 @@ function paymentConfirmationForm(imageUrl=''){
   {variable:'Dirección',value:[st.profile.address,st.profile.district].filter(Boolean).join(', ')},
   {variable:'Total',value:cash(orderTotal())}
  ];
- if(st.scheduleMode==='reservation'){const when=window.B3ReservationForms.schedule(st.reservationAt);fields.unshift({variable:'Fecha',value:when.date+' · '+(()=>{const [h,m]=st.reservationAt.split('T')[1].split(':').map(Number);return (h%12||12)+':'+String(m).padStart(2,'0')+' '+(h<12?'a. m.':'p. m.');})()});}
- if(st.pay==='cash'){const total=Math.round(orderTotal()*100),amount=Math.round(Number(st.cash)*100);if(!Number.isSafeInteger(amount)||amount<total)throw Error('Ingresa un monto igual o mayor al total.');fields.push({variable:'Paga con',value:cash(amount/100)},{variable:'Vuelto',value:cash((amount-total)/100)});return {type:'FORM',form:{title:st.scheduleMode==='reservation'?'PAGO DE RESERVA - EFECTIVO':'PAGO AL RECIBIR',subtitle:'Confirmar pedido con pago en efectivo',fields}};}
+ const scheduled=entry.orderForm?.title==='VALIDACIÓN DE RESERVA';
+ if(scheduled){const date=entry.orderForm.fields.find(f=>f.variable==='Fecha')?.value;if(!date)throw Error('Falta la fecha original de la reserva.');fields.unshift({variable:'Fecha',value:date});}
+ if(st.pay==='cash'){const total=Math.round(orderTotal()*100),amount=Math.round(Number(st.cash)*100);if(!Number.isSafeInteger(amount)||amount<total)throw Error('Ingresa un monto igual o mayor al total.');fields.push({variable:'Paga con',value:cash(amount/100)},{variable:'Vuelto',value:cash((amount-total)/100)});return {type:'FORM',form:{title:scheduled?'PAGO DE RESERVA - EFECTIVO':'PAGO AL RECIBIR',subtitle:'Confirmar pedido con pago en efectivo',fields}};}
  if(fields.length>10||fields.some(f=>!f.value||f.value.length>500))throw Error('El formulario de pago requiere seis campos válidos');
- return {type:'FORM',form:{title:(st.scheduleMode==='reservation'?'PAGO DE RESERVA - ':'PAGO REALIZADO - ')+names[st.pay],
+ return {type:'FORM',form:{title:(scheduled?'PAGO DE RESERVA - ':'PAGO REALIZADO - ')+names[st.pay],
   subtitle:'Comprobante adjunto',...(imageUrl?{imageUrl}:{}),fields}};
 }
 function paymentOptions(){
@@ -723,12 +724,12 @@ const precomputedDeliveryQuotes=new Map();
 // interaction, store, catalog, address and cart. It is NOT payment approval.
 const APPROVAL_QUOTE_KEY='b3-preapproval-delivery-quote-v1';
 function rememberPreApprovalQuote(entry,selected,address,district,quote){
- if(!entry?.interactionId||quote?.storeId!==selected?.id||quote.revision!==publishedRevision||
+ if(!entry?.interactionId||quote?.storeId!==selected?.id||quote.revision!==entry.body?.catalogRevision||
     quote.distanceSource!=='STRAIGHT_LINE'||!Number.isFinite(Number(quote.deliveryFeePen))||
     Number(quote.deliveryFeePen)<0||!Array.isArray(quote.paymentMethods)||!quote.paymentMethods.length)return;
  localStorage.setItem(APPROVAL_QUOTE_KEY,JSON.stringify({
-  interactionId:entry.interactionId,storeId:selected.id,revision:publishedRevision,
-  addressKey:deliveryAddressKey(address,district),cartSignature:currentCartSignature(),
+  interactionId:entry.interactionId,storeId:selected.id,revision:entry.body.catalogRevision,
+  addressKey:deliveryAddressKey(address,district),cartSignature:interactionItemsSignature(entry),
   quote
  }));
 }
@@ -766,12 +767,12 @@ function prepareDeliveryQuotes(candidates,address,district,loc){
   Number(saved.latitude)===Number(loc?.latitude)&&
   Number(saved.longitude)===Number(loc?.longitude);
  const stored=sameDestination&&saved?.quotes&&typeof saved.quotes==='object'?saved.quotes:{};
- const next={...stored};
+ const next=Object.fromEntries(Object.entries(stored).filter(([,q])=>q?.revision===publishedRevision));
  precomputedDeliveryQuotes.clear();
  for(const candidate of candidates){
   const storeId=candidate.store.id;
   const existing=stored[storeId];
-  const valid=existing&&existing.storeId===storeId&&
+  const valid=existing&&existing.revision===publishedRevision&&existing.storeId===storeId&&
    existing.distanceSource==='STRAIGHT_LINE'&&
    Number.isFinite(Number(existing.deliveryFeePen))&&Number(existing.deliveryFeePen)>=0&&
    Array.isArray(existing.paymentMethods)&&existing.paymentMethods.length>0;
@@ -806,7 +807,7 @@ function acceptedCatalogQuote(selected,address,district){
   Number(snapshot.latitude)===Number(loc.latitude)&&
   Number(snapshot.longitude)===Number(loc.longitude)?
   snapshot.quotes?.[selected.id]:null;
- if(!quote||quote.storeId!==selected.id||!Number.isFinite(Number(quote.deliveryFeePen))||
+ if(!quote||quote.revision!==publishedRevision||quote.storeId!==selected.id||!Number.isFinite(Number(quote.deliveryFeePen))||
     Number(quote.deliveryFeePen)<0||!Array.isArray(quote.paymentMethods)||
     !quote.paymentMethods.length)
   throw Error('La tarifa de esta dirección no está guardada. No se recalculará después de la aceptación.');
@@ -815,10 +816,11 @@ function acceptedCatalogQuote(selected,address,district){
 function warmAcceptedStoreQuote(entry,selected,address,district){
  if(!entry?.interactionId)return;
  const loc=deliveryLocation;
- const key=JSON.stringify([entry.interactionId,selected?.id,publishedRevision,
+ const key=JSON.stringify([entry.interactionId,selected?.id,entry.body.catalogRevision,
   deliveryAddressKey(address,district),loc?.latitude,loc?.longitude]);
  try{
   const quote=acceptedCatalogQuote(selected,address,district);
+  if(quote.revision!==entry.body.catalogRevision)throw Error('Revisión de cotización incompatible');
   pendingDeliveryQuote={key,quote};
   rememberPreApprovalQuote(entry,selected,address,district,quote);
  }catch{pendingDeliveryQuote=null}
@@ -913,7 +915,7 @@ function deliveryContactReady(){
 function deliveryReviewKey(){
  const c=currentDeliveryOrderContact();
  return JSON.stringify([st.profile.address,st.profile.district,st.profile.reference,
-  c.first,c.last,c.phone,c.doc,st.cart.map(i=>[i.id,i.qty])]);
+  c.first,c.last,c.phone,c.doc,st.scheduleMode,st.reservationAt,st.cart.map(i=>[i.id,i.qty])]);
 }
 function internationalMobile(value){
  const raw=String(value||'').trim().replace(/[\s().-]/g,'');
@@ -1271,7 +1273,7 @@ async function completeAcceptedQuote(entry){
  const loc=deliveryLocation;
  const expectedKey=JSON.stringify([entry.interactionId,selected.id,entry.body.catalogRevision,
   deliveryAddressKey(address,district),loc?.latitude,loc?.longitude]);
- const pending=pendingDeliveryQuote?.key===expectedKey?pendingDeliveryQuote.quote:null;
+ const pending=pendingDeliveryQuote?.key===expectedKey&&pendingDeliveryQuote.quote?.revision===entry.body.catalogRevision?pendingDeliveryQuote.quote:null;
  let recovered=null;
  if(!cached&&!pending){
   try{
@@ -1522,10 +1524,10 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
        'La sede aceptó la solicitud, pero no se pudo validar el plazo de pago: '+String(error?.message||'Error de validación')+'. No se realizó ningún cobro.'):
      deliveryValidationStep==='HABILITANDO_PAGO'?
       'La tarifa se obtuvo, pero no se pudo habilitar el plazo de pago. No se realizó ningún cobro. Puedes reintentar sin enviar otro pedido.':
-      'La sede aceptó el pedido, pero Android bloqueó el paso al pago en '+deliveryValidationStep+': '+String(error?.message||'Error desconocido')+'. No se realizó ningún cobro. Puedes reintentar sin enviar otro pedido.'):
+      'La sede aceptó tu pedido, pero no pudimos recuperar los datos para el pago. No se realizó ningún cobro. Puedes reintentar sin enviar otro pedido.'):
      (deliveryValidationStep==='HABILITANDO_PAGO'?
       'La tarifa está confirmada. Estamos reintentando habilitar el pago sin generar otro pedido.':
-      'La sede aceptó el pedido. Reintentando la transición a pagos ('+deliveryValidationStep+'). No se enviará otro pedido.')):
+      'La sede aceptó tu pedido. Estamos preparando el pago sin enviar otro pedido.')):
     recovering?'Estamos comprobando que tu solicitud haya quedado registrada. No la enviaremos dos veces.':
     sending?formWaitingMessage(latest):
     pending?'Tu solicitud está registrada. Estamos verificando la respuesta de la sede.':
@@ -1653,6 +1655,8 @@ async function requestBackendOrderAvailability({address,district,run,silent,expi
  deliveryValidationStep='PREPARANDO_INTERACCION';
  await validateCartPromotionsBeforeRequest();
  if(!active())return false;
+ // Freeze the valid quote before CREATE; catalog refresh during agent checks must not reuse stale pricing.
+ const quoteBeforeCreate=acceptedCatalogQuote(selected,address,district);
  const entry=api.prepareInteraction({appId:APP_ID,storeId:selected.id,catalogRevision:publishedRevision,
   items:publishedOrderItems(),address,district,customer:deliveryRequestCustomer(address,district),
   orderForm:deliveryOrderTicketForm(address,district),orderAcceptanceRequired:acceptancePolicy?.enabled??publishedOrderAcceptance.enabled,orderAcceptanceMinutes:acceptancePolicy?.minutes??publishedOrderAcceptance.minutes,orderTriedStores:expiredStores});
@@ -1676,7 +1680,7 @@ async function requestBackendOrderAvailability({address,district,run,silent,expi
  b3FlowTrace('CREATE_CALL_FINISHED');
  // The FORM must take priority over background device registration.
  // The conversation already exists; device registration is noncritical.
- if(entry.interactionId)syncOrderSocket(entry);
+ if(entry.interactionId){rememberPreApprovalQuote(entry,selected,address,district,quoteBeforeCreate);syncOrderSocket(entry);}
  if(!active())return false;
  if(response.status!=='PENDING')throw Error('No se confirmó la solicitud pendiente.');
  // The interactionId was saved before attempting the second HTTP request.
@@ -1692,7 +1696,7 @@ async function requestBackendOrderAvailability({address,district,run,silent,expi
  }
  // Prepare the accepted-store delivery fee during the human approval wait.
  // Nothing here starts the payment clock or authorizes checkout.
- warmAcceptedStoreQuote(entry,selected,address,district);
+ if(!preApprovalQuoteFor(entry,selected,address,district))warmAcceptedStoreQuote(entry,selected,address,district);
  if(!active())return false;
  deliveryValidationStep='ESPERANDO_RESPUESTA';
  deliveryAvailability={status:'WAITING_APPROVAL',storeName:selected.name,candidateNames:[],
@@ -3629,6 +3633,8 @@ function confirmDetails(){
    <button type="button" class="outline full" data-review-edit="identity">Editar datos de contacto</button>
    <hr>
    <h2>Entrega</h2>
+   <p><b>Modalidad:</b> ${st.scheduleMode==='reservation'?'Delivery programado':'Delivery inmediato'}</p>
+   ${st.scheduleMode==='reservation'?'<p><b>Fecha y hora:</b> '+esc(reservationSummary())+'</p>':''}
    <p><b>Dirección:</b> ${esc(st.profile.address)}</p>
    <p><b>Distrito:</b> ${esc(st.profile.district)}</p>
    <p><b>Referencia:</b> ${esc(st.profile.reference||'No indicada')}</p>
@@ -5312,6 +5318,8 @@ if(b.hasAttribute('data-modal-back')){fulfillmentModal='choose';render();return}
 if(b.dataset.modalMode){
  const next=b.dataset.modalMode;
  if(next!=='delivery'&&next!=='pickup')return;
+ if(activePersonalCheckout()){returnToPersonalCheckout();return}
+ if(st.mode===next){fulfillmentModal=null;render();return}
  if(st.mode!==next){st.pickupScheduleSelected=false;deliveryValidationGeneration++;deliveryRequestPending=false;window.B3OrderAvailability?.clear();st.mode=next;if(st.scheduleMode==='reservation'){resetReservationQuote();}else st.reservationAt='';st.store='';st.quote=null;st.pay='';st.coords=null;save();if(st.cart.length)queueNotice('Al cambiar de modalidad se deberán verificar los productos, precios y medios de pago.')}
  // The header selector only saves the modality. Scheduling starts from checkout.
  st.scheduleMode='now';st.reservationAt='';st.pickupScheduleSelected=false;
@@ -5472,6 +5480,7 @@ if(b.hasAttribute('data-reservation-verify')){
   if(when.from<=Date.now())return toast('Selecciona una fecha y hora futuras.');
  }else if(st.mode!=='pickup'){const preview=reservationFormPreview();if(!preview.form)return toast(preview.error||'No se pudo preparar esta reserva.');}
  if(st.mode==='pickup')return continueScheduledPickupReservation();
+ st.scheduleMode='reservation';save();
  resetDeliveryOrderContact();checkoutPending=true;confirmedDeliveryReviewKey=null;screen('identity');
  return;
 }
