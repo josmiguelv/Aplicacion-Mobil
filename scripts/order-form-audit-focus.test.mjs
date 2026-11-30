@@ -44,7 +44,7 @@ function harness(responder){
  const clock={now:Date.now()};
  class VirtualDate extends Date {static now(){return clock.now;}}
  const window={crypto:webcrypto,Uint8Array,btoa,
-  localStorage:memory(),sessionStorage:memory(),setTimeout,clearTimeout};
+  localStorage:memory(),sessionStorage:memory(),setTimeout,clearTimeout,setInterval:()=>0,clearInterval:()=>{},B3ChatImageContract:{projectAgentMessage:m=>m}};
  window.AndroidBridge={
   orderFormDiagnostic:(...args)=>traces.push(args),
   orderAvailabilityRequest:(serialized)=>{
@@ -282,14 +282,15 @@ test('10 - construccion real app.js rechaza 501 caracteres de Productos antes de
  assert.ok(fn,'Falta constructor real del ticket');
  let productName='Producto sintetico';
  const context={
+  requireImmediateOrderFlow:()=>{},
   publishedOrderItems:()=>[{productId:'synthetic',quantity:1}],
   product:()=>({isPublished:true,disabled:false,name:productName,price:45}),
   subtotal:()=>45,cash:value=>'S/ '+value.toFixed(2),
-  st:{profile:{reference:''}}
+  st:{profile:{reference:''},scheduleMode:'now'}
  };
  runInNewContext(fn[0],context);
  assert.equal(context.deliveryOrderTicketForm('Av. Ejemplo 123','Santa Anita').fields.length,3);
  productName='X'.repeat(501);
  assert.throws(()=>context.deliveryOrderTicketForm('Av. Ejemplo 123','Santa Anita'),
-   /500 caracteres/, 'No se debe truncar informacion comercial');
+   /80 caracteres/, 'No se debe truncar informacion comercial');
 });

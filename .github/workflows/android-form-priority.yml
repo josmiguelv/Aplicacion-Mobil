@@ -1,0 +1,29 @@
+name: Pollos B3 Android FORM traffic regression
+on:
+  pull_request:
+    paths:
+      - 'app/src/main/assets/order-availability.js'
+      - 'app/src/main/assets/app.js'
+      - 'scripts/checkout-http429-budget.test.mjs'
+      - '.github/workflows/android-form-priority.yml'
+  push:
+    branches:
+      - 'feat/b3-android-agent-chat-images-20261129'
+jobs:
+  form-traffic:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate Android JavaScript and regression suite syntax
+        run: |
+          node --check app/src/main/assets/order-availability.js
+          node --check app/src/main/assets/app.js
+          node --check scripts/checkout-http429-budget.test.mjs
+      - name: Verify FORM traffic priority, WSS, 429 and idempotency
+        run: node --test scripts/checkout-http429-budget.test.mjs
+

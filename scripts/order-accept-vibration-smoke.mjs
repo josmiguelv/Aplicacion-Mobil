@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+const src=readFileSync(new URL('../app/src/main/assets/app.js',import.meta.url),'utf8');
+const start=src.indexOf('function vibrateOrderAcceptanceOnce(');
+const end=src.indexOf('function revealVerifiedResponse(',start);
+assert.ok(start>=0&&end>start);
+const store=new Map(),calls=[];
+const ctx={document:{visibilityState:'visible'},window:{AndroidBridge:{}},navigator:{vibrate:p=>calls.push(Array.from(p))},localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},b3FlowTrace:()=>{}};
+vm.runInNewContext(src.slice(start,end),ctx);
+const e={interactionId:'test',agentDecision:'ACCEPTED',agentMessageId:'reply'};
+ctx.vibrateOrderAcceptanceOnce(e);ctx.vibrateOrderAcceptanceOnce(e);
+ctx.vibrateOrderAcceptanceOnce({...e,interactionId:'policy',orderApprovalSource:'PUBLISHED_POLICY'});
+ctx.vibrateOrderAcceptanceOnce({...e,interactionId:'reject',agentDecision:'REJECTED'});
+assert.deepEqual(calls,[[180,110,180,110,180]]);
+console.log('PASS: one triple pulse per verified acceptance');
