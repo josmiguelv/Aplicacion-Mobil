@@ -3098,7 +3098,7 @@ function tickB3Splash(){
 function splash(){return `<div class="splash b3-splash" style="background:#100b08;display:grid;place-items:center;position:relative;overflow:hidden;padding:0" aria-label="Pollos B3">
  <div style="position:relative;width:min(100vw,56.28dvh);aspect-ratio:941/1672;max-width:100%;background:#100b08;overflow:hidden">
   <img src="images/pollosb3-header-logo.png" alt="Pollos B3" style="position:absolute;left:10%;top:23%;width:80%;height:40%;object-fit:contain">
-  <img src="images/b3_splash_background.webp" alt="" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain">
+  <img src="images/b3_splash_background.webp" alt="" aria-hidden="true" onerror="this.hidden=true;this.style.display='none'" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain">
   <div style="position:absolute;top:83%;left:12%;right:12%;text-align:center;color:#ffdb7a;font-family:system-ui,sans-serif">
    ${splashLoadError?'<div role="alert" style="background:#100b08;padding:8px;border-radius:12px;color:white;font-size:13px">No pudimos cargar la carta. Revisa tu conexión.<br><button type="button" data-splash-retry="1" style="margin-top:8px;padding:8px 20px;border:0;border-radius:18px;background:#ffba23;color:#100b08;font-weight:700">Reintentar</button></div>':`<div style="font-size:clamp(12px,2.5vw,18px);font-weight:750;letter-spacing:.08em">CARGANDO <span data-b3-splash-percent>${String(b3SplashProgress).padStart(2,'0')} %</span></div><div data-b3-splash-progress role="progressbar" aria-label="Preparando la carta" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${b3SplashProgress}" style="height:4px;margin:8px auto;width:67%;border-radius:8px;background:#3e2910;overflow:hidden"><div data-b3-splash-fill style="height:100%;width:${b3SplashProgress}%;background:#ffba23;border-radius:8px"></div></div><div style="font-size:10px;letter-spacing:.06em;color:#e8cea6">PREPARANDO TU EXPERIENCIA</div>`}
   </div>
@@ -3807,7 +3807,7 @@ function paymentWaiting(){
  const formSent=c?.status==='SENT';
  return '<div class="page b3-payment-status-page">'+heading(cashOrder?'Confirmación del pedido':'Confirmación de pago','app')+
   '<div class="b3-payment-status-main" role="status" aria-live="polite">'+
-  (cashOrder?'<div style="width:min(72vw,240px);margin:12px auto 18px"><img src="images/b3_wait_first_form.webp" alt="Esperando confirmación del pedido" style="display:block;width:100%;height:auto;object-fit:contain"></div>':b3PaymentArtwork())+
+  (cashOrder?'<div style="width:min(72vw,240px);margin:12px auto 18px"><img src="images/b3_wait_first_form.webp" alt="Esperando confirmación del pedido" style="display:block;width:100%;height:auto;object-fit:contain" onerror="this.onerror=null;this.src=\'images/pollosb3-header-logo.png\'"></div>':b3PaymentArtwork())+
   '<div class="b3-payment-status-eyebrow">POLLOS B3 · VALIDACIÓN</div>'+
   '<h2>'+(formSending?'Estamos enviando tu formulario a la sede':cashOrder?'Estamos confirmando tu pedido':'Estamos verificando tu pago')+'</h2>'+
   '<p>'+(formSending?'Estamos transmitiendo tu solicitud. Todavía no tenemos confirmación de entrega del formulario.':
