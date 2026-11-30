@@ -3471,7 +3471,7 @@ function availability(){
  const rejectedEntry=window.B3OrderAvailability?.readInteraction?.();
  const status=['IDLE','REJECTED','CANCELLED'].includes(deliveryAvailability.status)&&
   ['REJECTED','CANCELLED'].includes(rejectedEntry?.status)?rejectedEntry.status:deliveryAvailability.status;
- const checking=status==='CHECKING'||status==='CHECKING_STORES';
+ const checking=status==='CHECKING'||status==='CHECKING_STORES'||(status==='IDLE'&&deliveryRequestPending);
  const acceptedQuote=activeEntry?.status==='ACCEPTED'&&
   activeEntry.agentDecision==='ACCEPTED';
  const waiting=status==='WAITING_APPROVAL'||status==='CREATE_UNCERTAIN'||
@@ -3506,6 +3506,7 @@ function availability(){
    <div class="b3-fulfillment-outcome-actions">
     ${rejected?'<button class="primary full" data-rejected-new-catalog="1">Explorar nuestra carta</button>':'<button class="primary full" data-availability-pickup="1">Elegir Recojo en tienda</button>'}
     ${!rejected&&!cancelled?'<button class="outline full" data-availability-retry="1">Reintentar Delivery</button>':''}
+    ${unavailable&&deliveryAvailability.reason==='NO_COVERAGE'?'<button class="outline full" data-screen="deliveryAddress">Modificar dirección de entrega</button>':''}
      <button class="${unavailable||rejected?'b3-outcome-home':'outline full'}" data-checkout-leave="1">Volver al inicio</button>
    </div>
   </div>`;
@@ -3554,44 +3555,25 @@ function availability(){
    </div>
   </div>`;
  }
- const title=checking?'Buscando una sede para ti':waiting?(status==='CREATE_UNCERTAIN'?'Registrando solicitud de atención':'Esperando confirmación de la sede'):ready?'Tenemos una sede disponible':status==='REJECTED'?'Los productos no fueron confirmados':status==='UNAVAILABLE'?'No encontramos una sede disponible':required?'Tu pedido necesita confirmación':'No pudimos completar la consulta';
- const detail=checking?deliveryAvailability.message||'Consultamos la capacidad del asesor y la tarifa del local elegido.'
-  :waiting?deliveryAvailability.message
-  :ready?'La sede respondió. Revisa el total y las formas de pago antes de continuar.'
-  :required?'La primera sede elegible requiere una respuesta real del equipo antes de confirmar tu pedido.'
-  :deliveryAvailability.message||'Verifica tu dirección e inténtalo otra vez.';
- return `<div class="page b3-availability-page">${heading(activeEntry?'Estado de tu solicitud':'Consultar disponibilidad',activeEntry?'app':'deliveryAddress')}
-  <div class="b3-availability-step"><span>01 <i></i> 02 <i></i> 03</span><small>Carrito · Dirección · Disponibilidad</small></div>
-  <section class="b3-availability-card" aria-live="polite">
-   <div class="b3-availability-orb ${checking?'checking':waiting?'awaiting':ready?'ready':required?'awaiting':'failed'}" aria-hidden="true">${ic(checking?'clock':ready?'check':required?'store':'close',34)}</div>
-   <span class="b3-availability-eyebrow">POLLOS B3 · DELIVERY</span>
-   <h2>${esc(title)}</h2><p>${esc(detail)}</p>
-   <div class="b3-availability-milestones">
-    <div><span class="b3-availability-check">${ic('check',16)}</span><span>Dirección registrada</span></div>
-    <div><span class="b3-availability-check ${checking?'animated':''}">${ic(checking?'clock':'check',16)}</span><span>Locales y cobertura</span></div>
-    <div><span class="b3-availability-check ${ready?'':'muted'}">${ic(ready?'check':'clock',16)}</span><span>Confirmación de la sede</span></div>
-   </div>
+ // Compact recovery and validated-ready views; never infer a commercial decision from UI.
+ const recoveryTitle=ready?'Tenemos una sede disponible':required?'Tu pedido necesita confirmación':
+  status==='ERROR'?'No pudimos completar la consulta':'Consulta pendiente';
+ const recoveryDetail=ready?'Revisa el total antes de continuar.':
+  deliveryAvailability.message||(required?'La sede necesita confirmar tu pedido.':'Puedes volver a consultar sin perder tu carrito.');
+ return `<div class="page b3-fulfillment-outcome b3-delivery-unavailable">
+  ${heading('Opciones para tu pedido','app')}
+  <section class="b3-fulfillment-outcome-card" role="status">
+   <div class="b3-fulfillment-outcome-icon">${ic(ready?'check':required?'clock':'store',34)}</div>
+   <h2>${esc(recoveryTitle)}</h2><p>${esc(recoveryDetail)}</p>
+   ${ready?`<div class="b3-fulfillment-outcome-info"><span><strong>${esc(st.quote.storeName||'Sede disponible')}</strong><small>Delivery: ${cash(st.quote.deliveryFeePen)} · Total: ${cash(orderTotal())}</small></span></div>`:
+    '<div class="b3-fulfillment-outcome-info">'+ic('cart',17)+'<span><strong>Tu carrito está a salvo</strong><small>Conservamos tus productos y cantidades.</small></span></div>'}
   </section>
-  <section class="b3-availability-order"><div class="b3-availability-overline">TU PEDIDO</div>
-   <p><span>${cartCount()} producto(s)</span><strong>${cash(subtotal())}</strong></p>
-   <p><span>Delivery</span><strong>${ready||provisionalFee?cash(st.quote.deliveryFeePen):'Por confirmar'}</strong></p>
-   <div class="b3-availability-total"><span>${ready?'Total estimado':provisionalFee?'Total provisional (pendiente de aprobación)':'Subtotal de productos'}</span><b>${cash(ready?orderTotal():provisionalFee?st.quote.estimatedTotalPen:subtotal())}</b></div>
-   <small>${esc(st.profile.address||'')} · ${esc(st.profile.district||'')}</small>
-  </section>
-  ${required?`<div class="b3-availability-message" role="status">
-    <strong>${esc(deliveryAvailability.storeName||'Sede seleccionada')} requiere aprobación</strong>
-    <p>${esc(deliveryAvailability.message)}</p>
-    ${names.length>1?'<small>Si esta sede rechaza la solicitud, no se enviará automáticamente a otra.</small>':''}
-   </div>`:''}
-  ${failed?`<div class="notice" role="alert">${esc(deliveryAvailability.message)}</div>`:''}
-  ${waiting?`<div class="b3-checkout-motion" role="status" aria-label="Solicitud activa en validación"><div style="width:min(72vw,240px);margin:12px auto 18px;display:grid;place-items:center"><img src="images/b3_wait_first_form.webp" alt="Pollos B3 · Esperando confirmación" width="567" height="600" style="display:block;width:100%;height:auto;object-fit:contain" onerror="this.onerror=null;this.src='images/pollosb3-header-logo.png'"></div><strong>Conectados con la sede</strong><span>La solicitud sigue activa. Puedes continuar usando la aplicación mientras la sede responde.</span><div class="b3-checkout-motion-steps"><b>Enviada</b><b>En validación</b><b>Respuesta</b></div></div>`:''}
-  ${ready?`<div class="b3-availability-selected">${ic('store',22)}<span><strong>${esc(st.quote.storeName||'Sede disponible')}</strong><small>${st.quote.serverValidated?'Sede y tarifa verificadas por el servidor': 'Delivery referencial · '+Number(st.quote.straightDistanceKm).toFixed(2)+' km en línea recta'}</small></span></div>
-   <button class="primary full" data-availability-continue="1">Continuar con mi pedido ${ic('chev',18)}</button>`:''}
-  ${!deliveryRequestPending&&['UNAVAILABLE','REJECTED'].includes(status)?
-    '<button class="primary full" data-change-fulfillment="1">Cambiar método de entrega</button>':''}
-  ${deliveryRequestPending?'<div class="b3-availability-wait">'+(waiting?'Esperando la decisión de la sede…':'Consultando locales disponibles…')+'</div>':''}
-  ${activeEntry?`<div class="b3-checkout-wait-actions"><button class="primary full" data-checkout-leave="1">Seguir explorando la app</button><button class="outline full" data-checkout-cancel="1" ${checkoutCancelInFlight?'disabled':''}>${checkoutCancelInFlight?'Cancelando solicitud…':deliveryAvailability.reason==='CANCEL_NOT_CONFIRMED'?'Reintentar cancelación':'Cancelar solicitud'}</button></div>`:''}
-  ${!activeEntry&&!waiting&&status!=='REJECTED'?'<button class="outline full" data-screen="deliveryAddress">Modificar dirección de entrega</button>':''}
+  <div class="b3-fulfillment-outcome-actions">
+   ${ready?'<button class="primary full" data-availability-continue="1">Continuar con mi pedido</button>':''}
+   ${activeEntry?`<button class="primary full" data-checkout-leave="1">Seguir explorando la app</button><button class="outline full" data-checkout-cancel="1" ${checkoutCancelInFlight?'disabled':''}>${checkoutCancelInFlight?'Cancelando solicitud…':deliveryAvailability.reason==='CANCEL_NOT_CONFIRMED'?'Reintentar cancelación':'Cancelar solicitud'}</button>`:
+    !ready&&!deliveryRequestPending?`<button class="primary full" data-prepay-retry="1">Reintentar consulta</button><button class="outline full" data-screen="deliveryAddress">Modificar dirección de entrega</button>`:''}
+   ${!activeEntry?'<button class="b3-outcome-home" data-checkout-leave="1">Volver al inicio</button>':''}
+  </div>
  </div>`;
 }
 function identity(){
@@ -4126,7 +4108,7 @@ async function submitPickupRequest(){
 }
 function completeAcceptedPickup(entry){
  const transitionStarted=performance.now();
- if(!window.B3OrderAvailability.hasOrderApproval(entry)||entry.messageDelivered!==true)return;
+ if(!entry||!window.B3OrderAvailability?.hasOrderApproval?.(entry)||entry.messageDelivered!==true)return;
  if(st.mode!=='pickup'||entry.body?.storeId!==st.store)return;
  const api=window.B3OrderAvailability;
  try{
@@ -5046,7 +5028,7 @@ function render(){
   const pending=(Array.isArray(st.orders)?st.orders:[]).find(o=>o?.deliveryNoticePending&&orderDelivered(o));
   if(pending)deliveredNoticeOrderId=pending.id;
  }
- if(visibleLiveOrder()&&!trackingPollBusy&&trackingPollTimer===null)scheduleLiveTracking(3000);else if(!visibleLiveOrder()&&trackingPollTimer!==null){if(checkoutPrioritizesOrderSubmission())b3FlowTrace('TRACKING_AUTO_PAUSED');clearTimeout(trackingPollTimer);trackingPollTimer=null}if(['PENDING','ACCEPTED','SUBMITTING'].includes(window.B3OrderAvailability?.readInteraction?.()?.status)&&!agentDecisionTimer&&!agentDecisionPolling)scheduleAgentDecisionPoll(1500);if(st.stage==='app'&&st.tab==='inicio'&&!homeLocationPrompted){homeLocationPrompted=true}if(window.AndroidBridge?.setSplash)window.AndroidBridge.setSplash(st.stage==='splash');let html='';if(st.stage==='splash')html=splash();else if(st.stage==='login')html=login();else if(st.stage==='app')html=main();else if(st.stage==='choice')html=choice();else if(st.stage==='scheduleChoice')html=scheduleChoice();else if(st.stage==='reservationPicker')html=reservationPicker();else if(st.stage==='pickupScheduledLocations')html=pickupScheduledLocations();else if(st.stage==='locations')html=locations();else if(st.stage==='localDetail')html=localDetail();else if(st.stage==='orderDetail')html=orderDetail();else if(st.stage==='profile')html=profileScreen();else if(st.stage==='address')html=addressesScreen();else if(st.stage==='addressEdit')html=addressEditScreen();else if(st.stage==='deliveryAddress')html=address();else if(st.stage==='availability')html=availability();else if(st.stage==='detail')html=detail();else if(st.stage==='cart')html=cart();else if(st.stage==='identity')html=identity();else if(st.stage==='phone')html=phone();else if(st.stage==='pickupRequestPending')html=pickupRequestPending();else if(st.stage==='confirmDetails')html=confirmDetails();else if(st.stage==='prepaymentReview')html=prepaymentReview();else if(st.stage==='payment')html=payment();else if(st.stage==='paymentInstructions')html=paymentInstructions();else if(st.stage==='paymentProofPreview')html=paymentProofPreview();else if(st.stage==='paymentWaiting')html=paymentWaiting();else if(st.stage==='paymentOutcome')html=paymentOutcome();else if(st.stage==='summary')html=summary();else if(st.stage==='success')html=success();else if(st.stage==='chat')html=chat();else if(st.stage==='jobs')html=jobsScreen();else if(st.stage==='vacancyDetail')html=vacancyDetail();else if(st.stage==='about')html=about();else if(st.stage==='faq')html=faqScreen();else if(st.stage==='claims')html=complaintsScreen();else if(st.stage==='privacy')html=privacyScreen();else if(st.stage==='notifications')html=notificationsScreen();else if(st.stage==='notificationDetail')html=notificationDetailScreen();else if(st.stage.startsWith('signin-'))html=signin();else html=infoScreen();root.innerHTML=html+(st.stage!=='availability'&&st.stage!=='chat'&&st.stage!=='splash'&&st.stage!=='prepaymentReview'&&st.stage!=='payment'?personalCheckoutBanner():'')+(!['splash','login','app','chat','signin-phone','signin-email'].includes(st.stage)&&!(st.stage==='availability'&&['UNAVAILABLE','REJECTED'].includes(deliveryAvailability.status)&&!chatWritable(window.B3OrderAvailability?.readInteraction?.()))?
+ if(visibleLiveOrder()&&!trackingPollBusy&&trackingPollTimer===null)scheduleLiveTracking(3000);else if(!visibleLiveOrder()&&trackingPollTimer!==null){if(checkoutPrioritizesOrderSubmission())b3FlowTrace('TRACKING_AUTO_PAUSED');clearTimeout(trackingPollTimer);trackingPollTimer=null}if(['PENDING','ACCEPTED','SUBMITTING'].includes(window.B3OrderAvailability?.readInteraction?.()?.status)&&!agentDecisionTimer&&!agentDecisionPolling)scheduleAgentDecisionPoll(1500);if(st.stage==='app'&&st.tab==='inicio'&&!homeLocationPrompted){homeLocationPrompted=true}if(window.AndroidBridge?.setSplash)window.AndroidBridge.setSplash(st.stage==='splash');let html='';if(st.stage==='splash')html=splash();else if(st.stage==='login')html=login();else if(st.stage==='app')html=main();else if(st.stage==='choice')html=choice();else if(st.stage==='scheduleChoice')html=scheduleChoice();else if(st.stage==='reservationPicker')html=reservationPicker();else if(st.stage==='pickupScheduledLocations')html=pickupScheduledLocations();else if(st.stage==='locations')html=locations();else if(st.stage==='localDetail')html=localDetail();else if(st.stage==='orderDetail')html=orderDetail();else if(st.stage==='profile')html=profileScreen();else if(st.stage==='address')html=addressesScreen();else if(st.stage==='addressEdit')html=addressEditScreen();else if(st.stage==='deliveryAddress')html=address();else if(st.stage==='availability')html=availability();else if(st.stage==='detail')html=detail();else if(st.stage==='cart')html=cart();else if(st.stage==='identity')html=identity();else if(st.stage==='phone')html=phone();else if(st.stage==='pickupRequestPending')html=pickupRequestPending();else if(st.stage==='confirmDetails')html=confirmDetails();else if(st.stage==='prepaymentReview')html=prepaymentReview();else if(st.stage==='payment')html=payment();else if(st.stage==='paymentInstructions')html=paymentInstructions();else if(st.stage==='paymentProofPreview')html=paymentProofPreview();else if(st.stage==='paymentWaiting')html=paymentWaiting();else if(st.stage==='paymentOutcome')html=paymentOutcome();else if(st.stage==='summary')html=summary();else if(st.stage==='success')html=success();else if(st.stage==='chat')html=chat();else if(st.stage==='jobs')html=jobsScreen();else if(st.stage==='vacancyDetail')html=vacancyDetail();else if(st.stage==='about')html=about();else if(st.stage==='faq')html=faqScreen();else if(st.stage==='claims')html=complaintsScreen();else if(st.stage==='privacy')html=privacyScreen();else if(st.stage==='notifications')html=notificationsScreen();else if(st.stage==='notificationDetail')html=notificationDetailScreen();else if(st.stage.startsWith('signin-'))html=signin();else html=infoScreen();root.innerHTML=html+(st.stage!=='availability'&&st.stage!=='chat'&&st.stage!=='splash'&&st.stage!=='prepaymentReview'&&st.stage!=='payment'?personalCheckoutBanner():'')+(!['splash','login','app','chat','signin-phone','signin-email'].includes(st.stage)&&!(st.stage==='availability'&&!chatWritable(window.B3OrderAvailability?.readInteraction?.()))?
   `<button class="persistent-chat ${st.stage==='availability'?'b3-wait-chat-fab':''}" data-screen="chat" aria-label="Abrir chat flotante y regresar a mi pedido sin perder avances">${ic('chat',23)}</button>`:'')+deliveredNotice()+favoritePrompt()+reviewSheet()+marketingPrompt();syncChatUnreadButton();if(st.stage==='app'&&st.tab==='inicio')scheduleMarketingPrompt();}
 function v(id){return document.getElementById(id)?.value.trim()||''}
 function checkoutSnapshot(){
