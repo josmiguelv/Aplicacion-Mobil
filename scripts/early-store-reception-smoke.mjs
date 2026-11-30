@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';import vm from 'node:vm';import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../app/src/main/assets/app.js',import.meta.url),'utf8');
 const code=source.slice(source.indexOf('function storeReceptionPhase('),source.indexOf('function pickupAvailabilityIssue('));
-const ctx={storeDayKeys:['monday','tuesday','wednesday','thursday','friday','saturday','sunday'],storeDayNames:['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'],validStoreTime:t=>typeof t==='string'&&/^([01]\\d|2[0-3]):[0-5]\\d$/.test(t),reservationTimeValue:t=>Date.parse(t+'-05:00')};
+const ctx={storeDayKeys:['monday','tuesday','wednesday','thursday','friday','saturday','sunday'],storeDayNames:['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'],validStoreTime:t=>typeof t==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t),reservationTimeValue:t=>Date.parse(t+'-05:00')};
 vm.runInNewContext(code,ctx);
 const s={hoursConfigured:true,isOpen:false,openingHours:{mon:{open:'09:00',close:'22:00'},tue:{open:'09:00',close:'22:00'},sun:{closed:true}}};
 const at=t=>Date.parse('2026-11-30T'+t+':00-05:00');
