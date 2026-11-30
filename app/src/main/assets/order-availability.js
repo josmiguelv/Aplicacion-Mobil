@@ -129,6 +129,14 @@
     'INTERACTION_STATUS','INTERACTION_CANCEL','INTERACTION_COMMUNICATION_CLOSE','INTERACTION_DEVICE','INTERACTION_PAYMENT',
     'INTERACTION_PAYMENT_STATUS','INTERACTION_RECEIPT_UPLOAD','INTERACTION_PAYMENT_FORM']);
   let blockedUntil=0;
+  const POST_TRAFFIC_KEY='b3-mobile-interaction-post-traffic-v2';
+  const GET_TRAFFIC_OPS=new Set(['AGENT_AVAILABILITY','INTERACTION_STATUS','INTERACTION_PAYMENT_STATUS']);
+  // Explicit terminal closes have reserved POST capacity, independently of GET reads.
+  function recentPostCalls(now=Date.now()){
+    try{const rows=JSON.parse(root.localStorage.getItem(POST_TRAFFIC_KEY)||'[]');
+      return Array.isArray(rows)?rows.filter(n=>Number.isFinite(n)&&n<=now&&now-n<61000).slice(-70):[];
+    }catch(_){return []}
+  }
   const CRITICAL_TRAFFIC_OPS=new Set(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_CHAT_TEXT',
     'INTERACTION_PAYMENT_FORM','INTERACTION_PAYMENT','INTERACTION_RECEIPT_UPLOAD',
     'INTERACTION_CANCEL','INTERACTION_COMMUNICATION_CLOSE']);
@@ -204,11 +212,15 @@
       priorityBlocked=false;
       // The in-flight request may be promoted by a WebSocket hint; recompute
       // priority on each attempt instead of freezing it at queue entry.
+      const terminalClose=action.operation==='INTERACTION_COMMUNICATION_CLOSE'&&action.background!==true;
       const allowance=trafficAllowance(action);
-      const now=Date.now(),rows=recentInteractionCalls(now);
-      const next=Math.max(blockedUntil,rows.length>=allowance?rows[0]+61000:now);
+      const now=Date.now(),shared=recentInteractionCalls(now),posts=recentPostCalls(now);
+      const rows=terminalClose?posts:shared;
+      const postWait=!GET_TRAFFIC_OPS.has(action.operation)&&posts.length>=(terminalClose?10:9)?posts[0]+61000:now;
+      const next=Math.max(blockedUntil,postWait,rows.length>=allowance?rows[0]+61000:now);
       if(next<=now){
-        rows.push(now);root.localStorage.setItem(TRAFFIC_KEY,JSON.stringify(rows));
+        shared.push(now);root.localStorage.setItem(TRAFFIC_KEY,JSON.stringify(shared));
+        if(!GET_TRAFFIC_OPS.has(action.operation)){posts.push(now);root.localStorage.setItem(POST_TRAFFIC_KEY,JSON.stringify(posts));}
         const waitedMs=Date.now()-budgetStart;
         traceTraffic(action,'ADMITTED',rows.length,waitedMs);
         traceNetwork(action,'BUDGET_EXIT',waitedMs);
@@ -227,7 +239,7 @@
       // Periodic wake permits a waiting GET to adopt WebSocket priority,
       // without creating another GET or bypassing a real HTTP 429 cooldown.
       await new Promise(resolve=>root.setTimeout(resolve,
-        Math.min(statusRead||action.operation==='INTERACTION_CHAT_TEXT'?500:60000,
+        Math.min(statusRead||action.operation==='INTERACTION_CHAT_TEXT'||terminalClose?500:60000,
           Math.max(20,next-now))));
       // Never send payment after the local clock expires while rate-limited.
       if(['INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD'].includes(action.operation)){
@@ -254,6 +266,7 @@
       if(budgetWaitMs>=200)
         console.info('[B3 order timing] traffic_budget_wait',action.operation,budgetWaitMs+'ms');
       const sentAt=Date.now();
+      if(action.operation==='INTERACTION_COMMUNICATION_CLOSE')console.info('[B3 order timing] close_http_start',budgetWaitMs+'ms');
       announceChatPostState(action,'HTTP_START');
       traceNetwork(action,'HTTP_START',sentAt-queuedAt);
       try{
@@ -1390,7 +1403,7 @@
   async function flushCommunicationCloses(){
     if(!root.AndroidBridge?.orderAvailabilityRequest)return;
     const items=readCloseOutbox();
-    for(const [key,item] of Object.entries(items)){
+    for(const [key,item] of Object.entries(items).sort((a,b)=>Number(b[1]?.reason==='CLIENT_CANCELLED')-Number(a[1]?.reason==='CLIENT_CANCELLED'))){
       if(closeInFlight.has(key)||Date.now()<Number(item?.nextAt||0))continue;
       if(!UUID.test(key)||!UUID.test(item?.idempotencyKey||'')||
          !UUID.test(item?.storeId||'')||
