@@ -21,3 +21,6 @@
 ## Mantenimiento del contrato de integración
 - Actualizar [docs/INTEGRADOR_API.md](docs/INTEGRADOR_API.md) junto con README cuando cambien rutas, métodos, campos, headers, ACK, WSS, límites de medios o estados. Contrastar MainActivity.java y order-availability.js antes de documentar; separar contrato observado de comportamiento certificado en producción.
 - No confundir imagen de chat con comprobante; no introducir secretos S2S en Android. Documentar mapeos de cierre y conservar pendientes de validación.
+
+## Rama Release
+- `release/pollos-b3-playstore-v1` es candidata de publicación, no reemplaza la rama funcional. No modificar main ni servicios externos. No subir AAB/keystore/credenciales a Git. No publicar sin firma y revisión de privacidad, eliminación real, Firebase y matriz física. Seguir [PLAYSTORE_RELEASE.md](docs/PLAYSTORE_RELEASE.md).
