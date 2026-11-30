@@ -484,6 +484,16 @@ public class MainActivity extends Activity {
                 else vibrator.vibrate(170);
             });
         }
+        @JavascriptInterface public void vibrateOrderAcceptance(){
+            runOnUiThread(()->{
+                android.os.Vibrator vibrator=(android.os.Vibrator)getSystemService(android.content.Context.VIBRATOR_SERVICE);
+                if(vibrator==null||!vibrator.hasVibrator())return;
+                long[] pattern={0,180,110,180,110,180};
+                if(android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.O)
+                    vibrator.vibrate(android.os.VibrationEffect.createWaveform(pattern,-1));
+                else vibrator.vibrate(pattern,-1);
+            });
+        }
         @JavascriptInterface public void orderTrafficDiagnostic(String operation,String stage,int used,long metricMs){
             if(operation==null||!operation.matches(
                 "AGENT_AVAILABILITY|INTERACTION_CREATE|INTERACTION_MESSAGE|INTERACTION_CHAT_TEXT|"+

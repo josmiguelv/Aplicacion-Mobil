@@ -1331,12 +1331,24 @@ async function completeAcceptedQuote(entry){
  showOrderAcceptedOnce(entry);
  return true;
 }
+function vibrateOrderAcceptanceOnce(entry){
+ if(!entry?.interactionId||entry.agentDecision!=='ACCEPTED'||entry.orderApprovalSource==='PUBLISHED_POLICY'||!entry.agentMessageId)return;
+ if(document.visibilityState!=='visible')return;
+ const key='b3-response-revealed-v1:order:'+entry.interactionId;
+ if(localStorage.getItem(key)==='ACCEPTED')return;
+ localStorage.setItem(key,'ACCEPTED');
+ try{
+  if(typeof window.AndroidBridge?.vibrateOrderAcceptance==='function')window.AndroidBridge.vibrateOrderAcceptance();
+  else navigator.vibrate?.([180,110,180,110,180]);
+  b3FlowTrace('ORDER_ACCEPT_VIBRATION');
+ }catch(_){}
+}
 function revealVerifiedResponse(entry,kind,decision){
  if(!entry?.interactionId||!['ACCEPTED','REJECTED'].includes(decision))return;
  const key='b3-response-revealed-v1:'+kind+':'+entry.interactionId;
- if(localStorage.getItem(key)===decision)return;
- localStorage.setItem(key,decision);
- if(document.visibilityState==='visible'&&navigator.vibrate){
+ if(kind==='order'&&decision==='ACCEPTED')vibrateOrderAcceptanceOnce(entry);
+ else{if(localStorage.getItem(key)===decision)return;localStorage.setItem(key,decision);}
+ if(!(kind==='order'&&decision==='ACCEPTED')&&document.visibilityState==='visible'&&navigator.vibrate){
   try{navigator.vibrate([180,110,180,110,180])}catch{}
  }
  if(kind==='payment'){
@@ -1388,6 +1400,7 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
    entry=api.applyOrderAcceptancePolicy(entry)||entry;
   }
   if(api.hasOrderApproval(entry)){
+   vibrateOrderAcceptanceOnce(entry);
    if(entry.orderForm?.title==='VALIDACIÓN DE RECOJO'){
     if(entry.messageDelivered===true)completeAcceptedPickup(entry);
     else ensureFormDelivery(entry);
@@ -1442,6 +1455,7 @@ async function pollAgentDecision(wsWake=false,verifiedStatus=null){
     b3ConversationElapsed(entry.interactionId,'wsEvent'));
    b3ConversationMark(entry.interactionId,'firstAccepted');
    const updated=api.readInteraction?.()||entry;
+   vibrateOrderAcceptanceOnce(updated);
    if(updated.orderForm?.title==='VALIDACIÓN DE RECOJO'){
     if(updated.messageDelivered===true){revealVerifiedResponse(updated,'order','ACCEPTED');completeAcceptedPickup(updated);}
     else ensureFormDelivery(updated);
@@ -4319,7 +4333,7 @@ function observeVerifiedAdvisorMessages(entry,messages,{realtime=false}={}){
     syncChatUnreadButton();
    }
    // Exactly one vibration for a verified batch, not per socket retry.
-   vibrateVerifiedChatReply();
+   if(incoming.some(id=>id!==entry.agentMessageId))vibrateVerifiedChatReply();
    b3FlowTrace('CHAT_AGENT_REPLY_NEW');
   }
  }
