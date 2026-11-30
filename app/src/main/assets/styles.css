@@ -1195,3 +1195,12 @@ html,body,#app{min-width:0;width:100%;overflow-x:clip}
 /* Rejected products: same compact layout, neutral positive guidance. */
 .b3-products-unconfirmed .b3-fulfillment-outcome-info{background:#fff8eb;border-color:#f0dfbf;color:#75511d;}
 .b3-products-unconfirmed .b3-fulfillment-outcome-info svg{color:#976b25;}
+
+/* Informational store modalities: no checkout navigation or agent-status dependency. */
+.b3-store-detail-modes .b3-store-mode-info{display:flex;align-items:center;gap:10px;padding:12px 3px;border-bottom:1px solid #eee;color:#222;}
+.b3-store-detail-modes .b3-store-mode-info:last-child{border:0;}
+.b3-store-mode-info>svg{flex-shrink:0;}
+.b3-store-mode-info>span:first-of-type{flex:1;min-width:0;font-size:13px;font-weight:800;display:flex;flex-direction:column;gap:3px;}
+.b3-store-mode-info small{font-size:11px;font-weight:450;color:#777;}
+.b3-store-mode-badge{font-size:10px;font-weight:750;color:#666;background:#f2f2f2;border-radius:12px;padding:5px 8px;white-space:nowrap;}
+.b3-store-mode-badge.enabled{background:#e9f7ed;color:#19753b;}

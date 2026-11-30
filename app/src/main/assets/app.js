@@ -2504,9 +2504,11 @@ function homeStoreSheet(){
  '<p class="b3-store-km">'+ic('map',16)+' '+esc(km||'Distancia pendiente de ubicación y coordenadas')+'</p>'+
  '<div class="b3-store-detail-week"><h3>'+ic('clock',18)+' Horario de atención</h3>'+
  storeDailyHours(s).map(d=>'<div><span>'+d.day+'</span><strong>'+esc(d.description)+'</strong></div>').join('')+'</div>'+
- '<div class="b3-store-detail-modes"><h3>¿Cómo deseas recibir tu pedido?</h3>'+
- '<button data-home-store-mode="delivery" '+(!storeAllowed(s,'delivery')?'disabled':'')+'>'+ic('bike',20)+'<span>Pollo Delivery<small>Verificar cobertura</small></span>'+ic('chev',17)+'</button>'+
- '<button data-home-store-mode="pickup" '+(!eligibleForPickup(s)?'disabled':'')+'>'+ic('store',20)+'<span>Pide y Retira<small>Recoge en esta sede</small></span>'+ic('chev',17)+'</button></div>'+
+ '<div class="b3-store-detail-modes"><h3>Modalidades de atención</h3>'+
+ [['delivery_enabled','bike','Pollo Delivery','Entrega a domicilio'],['pickup_enabled','store','Pide y Retira','Recoge en esta sede']].map(([key,icon,label,description])=>{
+  const enabled=s[key]===true;
+  return '<div class="b3-store-mode-info">'+ic(icon,20)+'<span>'+label+'<small>'+description+'</small></span><span class="b3-store-mode-badge '+(enabled?'enabled':'')+'">'+(enabled?'Habilitado':s[key]===false?'No habilitado':'Sin confirmar')+'</span></div>';
+ }).join('')+'</div>'+
  (directions?'<button class="b3-store-directions" data-openmaps="'+esc(directions)+'">'+ic('map',18)+' Cómo llegar</button>':'')+
  '</section></div>';
 }
