@@ -1,0 +1,36 @@
+# Pollos B3 — publicación Google Play (30/11/2026)
+
+Rama candidata: release/pollos-b3-playstore-v1. Solo Android. No modificar Integrador ni TU VERSO. App gratuita, categoría propuesta Comida y bebida, Perú, español (Perú). Nombre público propuesto Pollos B3; versionName 1.0.0, versionCode 23 (incrementar si Play ya recibió un código >=23), applicationId com.integrab2g.pollosb3 invariable.
+
+## Preparación técnica
+compileSdk/targetSdk 36; minSdk 24; AGP 8.10.1; Gradle 8.11.1; JDK 17. Release no depurable; WebView debugging solo DEBUG; HTTPS fijo; permisos actuales mínimos para ubicación solicitada, notificaciones e Internet; selector de documentos sin acceso global a fotos. Ajuste de insets y teclado API35+. R8 y shrinkResources desactivados deliberadamente hasta certificar puente y regresión. No prometer compatibilidad hasta compilar y probar. Revisar manifest fusionado, dependencias, bibliotecas nativas y compatibilidad 16 KiB. No incluir secretos ni APK/AAB en Git.
+
+## Bloqueos de publicación
+- Titular legal, nombre del desarrollador, correo de soporte, autorización de marca.
+- URL pública HTTPS de privacidad y URL pública funcional para solicitar eliminación de cuenta/datos. Debe existir proceso real que incluya Firebase Auth y sistemas de pedidos/chat, con identidad verificada, retención legal y respuesta al titular; no basta borrar datos del dispositivo. No afirmar eliminación remota si no existe. Configurar estas URLs en release; su verificación de negocio es externa.
+- Confirmar OAuth Web Client ID público y certificados SHA-1/SHA-256 de upload y Play App Signing en Firebase; obtener google-services.json vigente si procede, sin secretos privados.
+- Confirmar cuenta Play Console (personal/organización, fecha de creación, verificación y acceso a producción); si personal posterior al 13/11/2023, prueba cerrada >=12 testers durante 14 días consecutivos antes de solicitar acceso a producción.
+- Confirmar icono, gráfico y capturas reales de Release, recursos de marca pendientes y datos de prueba. No publicar capturas con PII.
+- Compilar y validar con SDK local; no se ejecutó compilación ni CI en la preparación documental.
+
+## Construcción en Windows
+Instalar Android SDK Platform 36, Build Tools 35.0.0 (o versión compatible instalada), Platform Tools, JDK17 y Node22. Ejecutar scripts/prepare-playstore.ps1 para preflight, pruebas focalizadas, lint y APK debug. Después completar la configuración privada de firma y legal; véase SIGNING_GUIDE.md. Para release: .\scripts\prepare-playstore.ps1 -Release. Verificar AAB con bundletool validate y jarsigner -verify, manifest y APK generado; Android Studio APK Analyzer / bundletool dump config y dispositivo 16KiB. No subir si falla un control. Nunca bajar target SDK para ocultar un fallo.
+
+## Play Console
+1. Entrar https://play.google.com/console/ con cuenta titular verificada. Crear app Pollos B3, español (Perú), aplicación gratuita. No crear nueva ficha si el package ya existe.
+2. Configurar Play App Signing; Play firma distribución y se sube AAB firmado con upload key. Copiar certificados públicos SHA a Firebase, registrar App Links de producción si corresponde. Verificar acceso Google desde build instalada por Play (certificado diferente al upload/debug).
+3. Subir app-release.aab en prueba interna. Completar ficha, icono 512x512, feature graphic 1024x500, capturas reales (mínimo dos), contacto, privacidad.
+4. Completar contenido de la app: acceso para revisión (invitado y flujo de prueba sin compras reales), anuncios, público objetivo, clasificación IARC, seguridad de datos, eliminación de cuenta, países y distribución. No declarar ausencia de recopilación sin auditoría. No usar Play Billing para pagos de comida física/delivery (política de bienes físicos).
+5. Pruebas internas y, si aplica, cerradas. Certificar RELEASE_TESTING.md. Resolver informe previo al lanzamiento, crashes y ANR, 16 KiB, accesibilidad y permisos.
+6. Solicitar acceso a producción si aplica; crear versión, subir AAB válido, notas de versión, enviar a revisión. Publicar solo con aprobación de titular y pruebas completas. Incrementar versionCode para cada nueva subida.
+
+Fuentes oficiales:
+- https://developer.android.com/google/play/requirements/target-sdk
+- https://developer.android.com/build/releases/agp-8-10-0-release-notes
+- https://developer.android.com/guide/practices/page-sizes
+- https://developer.android.com/studio/publish/app-signing
+- https://support.google.com/googleplay/android-developer/answer/14151465
+- https://support.google.com/googleplay/android-developer/answer/13327111
+- https://support.google.com/googleplay/android-developer/answer/10787469
+- https://support.google.com/googleplay/android-developer/answer/9866151
+- https://support.google.com/googleplay/android-developer/answer/9858738
