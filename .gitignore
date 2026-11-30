@@ -11,3 +11,11 @@ local.properties
 
 # Local API endpoint. Keep private machine overrides out of Git.
 .env
+
+# Release signing and machine-specific configuration
+keystore.properties
+signing.properties
+*.p12
+*.pfx
+*.pem
+*.key
