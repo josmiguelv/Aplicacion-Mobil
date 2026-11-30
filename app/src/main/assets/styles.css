@@ -1172,3 +1172,16 @@ html,body,#app{min-width:0;width:100%;overflow-x:clip}
 .b3-chat-photo-viewer-content{position:relative;z-index:1;display:flex;flex-direction:column;gap:14px;max-width:100%;max-height:100%;align-items:end;}
 .b3-chat-photo-viewer-content button{border:1px solid #fff;background:#fff;color:#281a12;padding:8px 16px;border-radius:12px;font-weight:650;}
 .b3-chat-photo-viewer-content img{max-width:100%;max-height:min(75dvh,700px);object-fit:contain;border-radius:12px;}
+
+/* Compact unavailable delivery outcome; other terminal states retain their layout. */
+.b3-delivery-unavailable .b3-fulfillment-outcome-card{flex:0 0 auto;min-height:0;gap:12px;padding:14px 4px 12px;}
+.b3-delivery-unavailable .b3-fulfillment-outcome-icon{width:108px;height:108px;background:transparent;box-shadow:none;}
+.b3-delivery-unavailable .b3-fulfillment-outcome-icon img{display:block;width:96px;height:96px;object-fit:contain;}
+.b3-delivery-unavailable .b3-fulfillment-outcome-card h2{font-size:clamp(23px,5.8vw,29px);}
+.b3-delivery-unavailable .b3-fulfillment-outcome-info{background:#eef8ee;border-color:#d5ead8;color:#216b36;text-align:left;padding:12px;}
+.b3-delivery-unavailable .b3-fulfillment-outcome-info svg{color:#268344;}
+.b3-delivery-unavailable .b3-fulfillment-outcome-info strong,.b3-delivery-unavailable .b3-fulfillment-outcome-info small{display:block;}
+.b3-delivery-unavailable .b3-fulfillment-outcome-info strong{font-size:14px;margin-bottom:3px;}
+.b3-delivery-unavailable .b3-fulfillment-outcome-actions{gap:9px;margin-top:10px;}
+.b3-delivery-unavailable .b3-fulfillment-outcome-actions button{min-height:46px;}
+.b3-delivery-unavailable .b3-outcome-home{background:transparent;border:0;box-shadow:none;color:#655b60;font-weight:700;text-decoration:underline;text-underline-offset:3px;}
