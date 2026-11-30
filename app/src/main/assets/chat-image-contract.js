@@ -17,6 +17,7 @@
  }
  function projectAgentMessage(message){
   const image=message?.type==='IMAGE'?safeImageUrl(message.imageUrl):null;
+  if((message?.type==='IMAGE'||message?.text==='📷 Imagen')&&!image)console.info('[B3 chat image] signed image URL missing or invalid');
   return {id:message.id,text:message.text,createdAt:message.createdAt,
    ...(image?{type:'IMAGE',imageUrl:image}:{})};
  }

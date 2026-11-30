@@ -126,7 +126,7 @@
   // cooldown. No payloads, identifiers or customer data are recorded.
   const TRAFFIC_KEY='b3-mobile-interaction-traffic-v1';
   const TRAFFIC_OPS=new Set(['AGENT_AVAILABILITY','INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_CHAT_TEXT',
-    'INTERACTION_STATUS','INTERACTION_CANCEL','INTERACTION_COMMUNICATION_CLOSE','INTERACTION_DEVICE','INTERACTION_PAYMENT',
+    'INTERACTION_CHAT_IMAGE','INTERACTION_STATUS','INTERACTION_CANCEL','INTERACTION_COMMUNICATION_CLOSE','INTERACTION_DEVICE','INTERACTION_PAYMENT',
     'INTERACTION_PAYMENT_STATUS','INTERACTION_RECEIPT_UPLOAD','INTERACTION_PAYMENT_FORM']);
   let blockedUntil=0;
   const POST_TRAFFIC_KEY='b3-mobile-interaction-post-traffic-v2';
@@ -137,14 +137,14 @@
       return Array.isArray(rows)?rows.filter(n=>Number.isFinite(n)&&n<=now&&now-n<61000).slice(-70):[];
     }catch(_){return []}
   }
-  const CRITICAL_TRAFFIC_OPS=new Set(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_CHAT_TEXT',
+  const CRITICAL_TRAFFIC_OPS=new Set(['INTERACTION_CREATE','INTERACTION_MESSAGE','INTERACTION_CHAT_TEXT','INTERACTION_CHAT_IMAGE',
     'INTERACTION_PAYMENT_FORM','INTERACTION_PAYMENT','INTERACTION_RECEIPT_UPLOAD',
     'INTERACTION_CANCEL','INTERACTION_COMMUNICATION_CLOSE']);
   // FORM POSTs (including the receipt-upload prerequisite) outrank optional
   // device registration and durable close-outbox replay, without bypassing
   // the server's shared GET/POST limiter or its 429 cooldown.
   const FORM_SEND_TRAFFIC_OPS=new Set([
-    'INTERACTION_MESSAGE','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD','INTERACTION_CHAT_TEXT'
+    'INTERACTION_MESSAGE','INTERACTION_PAYMENT_FORM','INTERACTION_RECEIPT_UPLOAD','INTERACTION_CHAT_TEXT','INTERACTION_CHAT_IMAGE'
   ]);
   let pendingInteractivePosts=0;
   // Only the foreground, writable customer chat receives a reserved traffic
@@ -297,7 +297,7 @@
         const error = Error('La consulta tardó demasiado. Puedes volver a comprobar sin duplicar tu solicitud.');
         error.code = 'TIMEOUT';
         reject(error);
-      }, action.operation==='INTERACTION_RECEIPT_UPLOAD'?65000:['INTERACTION_MESSAGE','INTERACTION_PAYMENT_FORM'].includes(action.operation)?35000:25000);
+      }, ['INTERACTION_RECEIPT_UPLOAD','INTERACTION_CHAT_IMAGE'].includes(action.operation)?65000:['INTERACTION_MESSAGE','INTERACTION_PAYMENT_FORM'].includes(action.operation)?35000:25000);
       requests.set(requestId,{resolve,reject,timer});
       try {
         root.AndroidBridge.orderAvailabilityRequest(JSON.stringify({...action,requestId}));
@@ -1501,6 +1501,26 @@
       return result.data;
     }finally{chatSendInFlight.delete(entry.interactionId)}
   }
+  async function sendCustomerChatImage(entry,imageBase64,idempotencyKey){
+    if(!entry||!UUID.test(entry.interactionId)||!UUID.test(entry.idempotencyKey)||
+       !UUID.test(idempotencyKey)||idempotencyKey===entry.idempotencyKey||
+       typeof imageBase64!=='string'||imageBase64.length>6990508||!imageBase64.length)
+      throw Error('Imagen de chat inválida.');
+    const live=readInteraction(),latest=live?.interactionId===entry.interactionId?live:readOrderInteraction(entry.interactionId);
+    if(!latest||latest.idempotencyKey!==entry.idempotencyKey||latest.body?.storeId!==entry.body?.storeId||
+       !hasOrderApproval(latest)||['CLOSED','RESOLVED'].includes(latest.operationalConversationStatus)||
+       isCommunicationCloseConfirmed(entry.interactionId)||chatSendInFlight.has(entry.interactionId))
+      throw Error('La conversación no permite enviar imágenes.');
+    chatSendInFlight.add(entry.interactionId);
+    try{
+      const result=await nativeRequest({operation:'INTERACTION_CHAT_IMAGE',interactionId:entry.interactionId,
+        appId:entry.body.appId,storeId:entry.body.storeId,accessKey:entry.idempotencyKey,idempotencyKey,imageBase64});
+      if(Number(result.status)!==200||result.data?.interactionId!==entry.interactionId||
+         result.data?.delivered!==true||result.data?.type!=='IMAGE'||!UUID.test(result.data?.messageId||'')||
+         !UUID.test(result.data?.imageId||''))throw responseError(result,'No se confirmó el envío de la imagen');
+      return result.data;
+    }finally{chatSendInFlight.delete(entry.interactionId)}
+  }
   async function cancelInteraction(entry,{reason='MODIFY'}={}){
     if(!entry||!UUID.test(entry.idempotencyKey))throw Error('No hay solicitud que cancelar.');
     // Every server-confirmed customer cancellation persists its own independent
@@ -1566,7 +1586,7 @@
   root.b3OrderAvailabilityNativeResponse = onNativeReply;
   root.B3OrderAvailability = Object.freeze({prepare,execute,clear,read,checkConnection,
     expirePaymentConfirmation,paymentCheckoutAllowed,expireOrderAcceptance,hasOrderApproval,applyOrderAcceptancePolicy,checkAgentAvailability,quoteDelivery,prepareInteraction,createInteraction,sendInteractionMessage,readInteraction,readOrderInteraction,archiveConfirmedInteraction,
-    pollInteraction,newChatMessageKey:uuid,sendCustomerChatText,cancelInteraction,closeCommunication,queueCommunicationClose,flushCommunicationCloses,isCommunicationCloseConfirmed,requestCancelWhenRecovered,registerPersonalDevice,setChatPriorityActive,startLocalPaymentWindow,beginPaymentWait,readPaymentWait,
+    pollInteraction,newChatMessageKey:uuid,sendCustomerChatText,sendCustomerChatImage,cancelInteraction,closeCommunication,queueCommunicationClose,flushCommunicationCloses,isCommunicationCloseConfirmed,requestCancelWhenRecovered,registerPersonalDevice,setChatPriorityActive,startLocalPaymentWindow,beginPaymentWait,readPaymentWait,
     submitOrderSurvey,readTrackingMessages,uploadPaymentReceipt,preparePaymentConfirmation,sendPaymentConfirmation,pollPaymentConfirmation,
     rejectedStores,markRejectedStore,dismissRejectedInteraction,eraseLocalIdentity});
 })(window);

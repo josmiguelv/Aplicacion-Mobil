@@ -4488,6 +4488,45 @@ async function fetchOrderChatMessages(id,{background=false,wsWake=false,realtime
 }
 
 let b3ChatBusy=false;
+const b3ChatImageDrafts=new Map(),b3ChatImagePreviews=new Map();
+function updateChatImageDraft(){
+ if(!chatOverlay)return;
+ const entry=chatEntry(),draft=b3ChatImageDrafts.get(entry?.interactionId);
+ const panel=chatOverlay.querySelector('#b3-chat-image-draft');
+ const attach=chatOverlay.querySelector('[data-chat-attach]');
+ if(attach)attach.disabled=!chatWritable(entry)||b3ChatBusy||!!draft;
+ if(!panel)return;
+ panel.hidden=!draft;
+ panel.innerHTML=draft?'<img src="'+esc(draft.url)+'" alt="Vista previa de imagen"><div><button type="button" data-chat-image-send="1" '+(!chatWritable(entry)||b3ChatBusy?'disabled':'')+'>'+(b3ChatBusy?'Enviando…':draft.failed?'Reintentar imagen':'Enviar imagen')+'</button><button type="button" data-chat-image-discard="1" '+(b3ChatBusy?'disabled':'')+'>Descartar</button></div>':'';
+}
+async function selectChatImage(file,id){
+ const error=chatOverlay?.querySelector('#b3-chat-error');
+ if(!file||!chatWritable(chatEntry())||chatEntry()?.interactionId!==id||b3ChatImageDrafts.has(id))return;
+ try{
+  if(file.size<12||file.size>5*1024*1024||!['image/jpeg','image/png','image/webp'].includes(file.type))throw Error('Selecciona una imagen JPEG, PNG o WebP de hasta 5 MB.');
+  const url=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=reject;reader.readAsDataURL(file)});
+  if(chatEntry()?.interactionId!==id||!chatWritable(chatEntry())||b3ChatImageDrafts.has(id))return;
+  b3ChatImageDrafts.set(id,{url,key:window.B3OrderAvailability.newChatMessageKey(),failed:false});
+  if(error)error.textContent='';
+  updateChatImageDraft();
+ }catch(e){if(error)error.textContent=e.message||'No se pudo leer la imagen.'}
+}
+async function sendChatImageDraft(){
+ const entry=chatEntry(),id=entry?.interactionId,draft=b3ChatImageDrafts.get(id);
+ if(!draft||b3ChatBusy||!chatWritable(entry))return;
+ b3ChatBusy=true;refreshChatTimeline();
+ const error=chatOverlay?.querySelector('#b3-chat-error');
+ if(error)error.textContent='';
+ try{
+  const result=await window.B3OrderAvailability.sendCustomerChatImage(entry,draft.url.split(',')[1],draft.key);
+  // Keep the confirmed thumbnail for this process only; never persist the signed capability or full image in localStorage.
+  b3ChatImagePreviews.set(draft.key,draft.url);
+  while(b3ChatImagePreviews.size>8)b3ChatImagePreviews.delete(b3ChatImagePreviews.keys().next().value);
+  saveConfirmedChatMessage(id,{id:draft.key,text:'📷 Imagen enviada',at:Date.now(),messageId:result.messageId});
+  b3ChatImageDrafts.delete(id);
+ }catch(e){draft.failed=true;if(error?.isConnected)error.textContent='No se confirmó el envío. Reintenta la misma imagen sin duplicarla.';}
+ finally{b3ChatBusy=false;refreshChatTimeline();}
+}
 const b3ChatClosedByServer=new Set();
 const b3TerminalChatIds=new Set(JSON.parse(localStorage.getItem('b3-terminal-chat-ids-v1')||'[]'));
 function terminalOrderChat(id){
@@ -4637,7 +4676,7 @@ function chatTranscript(){
  for(const msg of [...confirmedChatMessages(entry.interactionId),...(b3ChatSent.get(entry.interactionId)||[])]){
   if(seenCustomer.has(msg.id))continue;
   seenCustomer.add(msg.id);
-  lines.push({kind:'customer',key:'chat:'+msg.id,text:msg.text,time:msg.at,order:60,index:lines.length});
+  lines.push({kind:'customer',key:'chat:'+msg.id,text:msg.text,time:msg.at,order:60,index:lines.length,localImage:b3ChatImagePreviews.get(msg.id)});
  }
  const pending=b3ChatSending.get(entry.interactionId);
  if(pending)lines.push({kind:'sending',key:'chat:'+pending.id,text:pending.text,time:pending.at,
@@ -4651,7 +4690,7 @@ function chatTranscript(){
      line.kind==='advisor'?'Asesor de la sede':line.kind==='live'?'En proceso':'Pollos B3 · Sistema';
    return '<div data-chat-key="'+esc(line.key)+'" class="b3-chat-line '+(['customer','sending'].includes(line.kind)?'customer':line.kind==='advisor'?'advisor':line.kind==='live'?'live':'system')+(line.kind==='sending'?' b3-chat-pending'+(line.queued?' b3-chat-budget-wait':''):'')+'">'+
     '<div class="b3-chat-author">'+esc(who)+'<time>'+esc(clock)+'</time></div>'+
-    (line.imageUrl?
+    (line.localImage?'<button type="button" class="b3-chat-photo-button" data-chat-local-image="'+esc(line.key.slice(5))+'"><img src="'+esc(line.localImage)+'" alt="Imagen enviada"></button>':line.imageUrl?
       '<button type="button" class="b3-chat-photo-button" data-chat-image="'+esc(line.imageUrl)+'" aria-label="Ampliar imagen del asesor"><img src="'+esc(line.imageUrl)+'" alt="Imagen enviada por el asesor" loading="lazy" referrerpolicy="no-referrer"></button>'+
       (line.text&&line.text!=='📷 Imagen'?'<p>'+esc(line.text)+'</p>':''):
       '<p>'+esc(line.text)+'</p>')+'</div>';
@@ -4700,6 +4739,7 @@ function refreshChatTimeline(){
  if(input){input.disabled=!writable;input.readOnly=!writable}
  const send=chatOverlay.querySelector('[data-chat-send]');
  if(send)send.disabled=!writable||b3ChatBusy;
+ updateChatImageDraft();
  const locked=chatOverlay.querySelector('#b3-chat-locked');
  if(locked)locked.hidden=writable;
 }
@@ -4719,9 +4759,12 @@ function openChatOverlay(id=null){
   if(viewerClose&&layer.contains(viewerClose)){
    layer.querySelector('.b3-chat-photo-viewer')?.remove();return;
   }
-  const photo=event.target.closest('[data-chat-image]');
+  if(event.target.closest('[data-chat-attach]')){if(chatWritable(chatEntry())&&!b3ChatBusy)layer.querySelector('#b3-chat-file')?.click();return}
+  if(event.target.closest('[data-chat-image-send]')){void sendChatImageDraft();return}
+  if(event.target.closest('[data-chat-image-discard]')){if(!b3ChatBusy){b3ChatImageDrafts.delete(chatEntry()?.interactionId);updateChatImageDraft()}return}
+  const photo=event.target.closest('[data-chat-image],[data-chat-local-image]');
   if(photo&&layer.contains(photo)){
-   const url=window.B3ChatImageContract.safeImageUrl(photo.getAttribute('data-chat-image'));
+   const url=photo.hasAttribute('data-chat-local-image')?b3ChatImagePreviews.get(photo.getAttribute('data-chat-local-image')):window.B3ChatImageContract.safeImageUrl(photo.getAttribute('data-chat-image'));
    if(!url)return;
    layer.querySelector('.b3-chat-photo-viewer')?.remove();
    const viewer=document.createElement('div');
@@ -4738,12 +4781,15 @@ function openChatOverlay(id=null){
   closeChatOverlay();
   returnToPersonalCheckout(); // Only on intentional "Ver estado".
  });
+ layer.addEventListener('change',event=>{if(event.target.id==='b3-chat-file'){const file=event.target.files?.[0];event.target.value='';void selectChatImage(file,chatEntry()?.interactionId)}});
+ layer.addEventListener('error',event=>{if(event.target.tagName==='IMG'&&event.target.closest('.b3-chat-photo-button,.b3-chat-photo-viewer-content')){event.target.alt='Imagen no disponible. Vuelve a abrir el chat para reintentar.';event.target.classList.add('b3-chat-image-error')}},true);
  layer.addEventListener('submit',event=>{
   if(event.target.id!=='b3-chat-composer')return;
   event.preventDefault();void sendChatTextFromOverlay();
  });
  document.body.appendChild(layer);
  chatOverlay=layer;
+ updateChatImageDraft();
  const close=layer.querySelector('[data-chat-close]:not(.b3-chat-modal-backdrop)');
  if(close)close.focus({preventScroll:true});
  const list=layer.querySelector('#b3-chat-history');
@@ -4788,7 +4834,7 @@ function chat(){
   '<div class="chat-info b3-chat-info">'+ic('chat',20)+'<span id="b3-chat-status">'+esc(chatStatusLine())+'</span></div>'+
   '<div id="b3-chat-history" class="chat-messages b3-chat-history" role="log" aria-label="Historial de la solicitud">'+chatTranscript()+'</div>'+
   (open?'<button type="button" class="outline full b3-chat-return" data-checkout-return="1">Ver estado de mi solicitud</button>':'')+
-  '<form id="b3-chat-composer"><label for="b3-chat-input">Escribe al asesor</label><div class="b3-chat-compose-row"><input id="b3-chat-input" maxlength="2000" autocomplete="off" placeholder="Escribe tu mensaje" aria-label="Mensaje para el asesor" '+(chatWritable(entry)?'':'disabled')+'><button type="submit" data-chat-send="1" '+(chatWritable(entry)?'':'disabled')+'>Enviar</button></div><small id="b3-chat-error" role="alert"></small></form>'+
+  '<form id="b3-chat-composer"><label for="b3-chat-input">Escribe al asesor</label><div id="b3-chat-image-draft" hidden></div><input type="file" id="b3-chat-file" accept="image/jpeg,image/png,image/webp" hidden><div class="b3-chat-compose-row"><button type="button" data-chat-attach="1" aria-label="Adjuntar imagen" '+(chatWritable(entry)?'':'disabled')+'>📎</button><input id="b3-chat-input" maxlength="2000" autocomplete="off" placeholder="Escribe tu mensaje" aria-label="Mensaje para el asesor" '+(chatWritable(entry)?'':'disabled')+'><button type="submit" data-chat-send="1" '+(chatWritable(entry)?'':'disabled')+'>Enviar</button></div><small id="b3-chat-error" role="alert"></small></form>'+
   '<div id="b3-chat-locked" class="b3-chat-readonly" '+(chatWritable(entry)?'hidden':'')+'>'+ic('info',17)+' <span>'+(entry?.agentDecision==='ACCEPTED'&&entry.status==='ACCEPTED'?'La comunicación está cerrada o el pedido terminó.':'Chat en modo lectura. Podrás escribir cuando la sede acepte el pedido.')+'</span></div>'+
  '</div>';
 }

@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
     private static final int PAYMENT_FILE_REQUEST = 44;
     private android.webkit.ValueCallback<Uri[]> paymentFileCallback;
     private volatile Uri selectedPaymentProofUri;
+    private boolean chatImageChooser=false;
     static final String MARKETING_TOPIC = "pollosb3_promotions";
     static final String NOTIFICATION_CHANNEL = "pollosb3_promotions";
     static final String PERSONAL_ORDER_CHANNEL = "pollosb3_personal_orders";
@@ -129,7 +130,8 @@ public class MainActivity extends Activity {
            data.getClipData().getItemCount()==1)
             uri=data.getClipData().getItemAt(0).getUri();
         // A cancelled chooser must not erase an earlier explicitly chosen image.
-        if(uri!=null)selectedPaymentProofUri=uri;
+        if(uri!=null&&!chatImageChooser)selectedPaymentProofUri=uri;
+        chatImageChooser=false;
         android.util.Log.i("B3PaymentTrace","stage="+(uri==null?"PICKER_CANCELLED":"PICKER_SELECTED"));
         // Only user-selected content URIs may be read by the secure uploader.
         callback.onReceiveValue(uri==null?null:new Uri[]{uri});
@@ -499,7 +501,7 @@ public class MainActivity extends Activity {
                 "AGENT_AVAILABILITY|INTERACTION_CREATE|INTERACTION_MESSAGE|INTERACTION_CHAT_TEXT|"+
                 "INTERACTION_STATUS|INTERACTION_CANCEL|INTERACTION_COMMUNICATION_CLOSE|"+
                 "INTERACTION_DEVICE|INTERACTION_PAYMENT|INTERACTION_PAYMENT_STATUS|"+
-                "INTERACTION_RECEIPT_UPLOAD|INTERACTION_PAYMENT_FORM")||
+                "INTERACTION_CHAT_IMAGE|INTERACTION_RECEIPT_UPLOAD|INTERACTION_PAYMENT_FORM")||
                stage==null||!stage.matches(
                 "ADMITTED|WAIT_SERVER429|WAIT_SHARED|WAIT_BACKGROUND|WAIT_FORM_PRIORITY|WAIT_GET_CAP|WAIT_RESERVED|HTTP_429|PAYMENT_EXPIRED")||
                used<0||used>70||metricMs<0||metricMs>300000)return;
@@ -928,6 +930,25 @@ public class MainActivity extends Activity {
                             throw new IllegalArgumentException("Invalid interaction request");
                         body = payload.toString();
                         path = "/api/v1/mobile/interactions";
+                    } else if ("INTERACTION_CHAT_IMAGE".equals(operation)) {
+                        String appId=request.optString("appId","");
+                        String storeId=request.optString("storeId","");
+                        String interactionId=request.optString("interactionId","");
+                        accessKey=request.optString("accessKey","");
+                        key=request.optString("idempotencyKey","");
+                        String uuid="(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+                        if(!appId.equals("com.integrab2g.pollosb3")||!storeId.matches(uuid)||!interactionId.matches(uuid)||
+                           !accessKey.matches(uuid)||!key.matches(uuid)||key.equalsIgnoreCase(accessKey)||
+                           !origin.equals("https://integrador.integra-b2g.com"))
+                            throw new IllegalArgumentException("Invalid chat image scope");
+                        String encoded=request.optString("imageBase64","");
+                        if(encoded.isEmpty()||encoded.length()>6990508)throw new IllegalArgumentException("Invalid chat image size");
+                        paymentReceiptBytes=android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP);
+                        if(paymentReceiptBytes.length<12||paymentReceiptBytes.length>5*1024*1024)
+                            throw new IllegalArgumentException("Invalid chat image bytes");
+                        paymentReceiptMime="application/octet-stream";
+                        path="/api/v1/mobile/interactions/"+interactionId+"/chat-image?appId="+
+                            java.net.URLEncoder.encode(appId,"UTF-8")+"&storeId="+java.net.URLEncoder.encode(storeId,"UTF-8");
                     } else if ("INTERACTION_RECEIPT_UPLOAD".equals(operation)) {
                         String appId=request.optString("appId","");
                         String storeId=request.optString("storeId","");
@@ -1265,7 +1286,7 @@ public class MainActivity extends Activity {
                         connection.setConnectTimeout(12000);
                         // Transmits the exact FORM object; it is never serialized as TEXT.
                         // This timeout covers only transport, never waiting for an agent.
-                        connection.setReadTimeout("INTERACTION_RECEIPT_UPLOAD".equals(operation) ? 50000 : "INTERACTION_MESSAGE".equals(operation) ? 25000 : 15000);
+                        connection.setReadTimeout(("INTERACTION_CHAT_IMAGE".equals(operation)||"INTERACTION_RECEIPT_UPLOAD".equals(operation)) ? 50000 : "INTERACTION_MESSAGE".equals(operation) ? 25000 : 15000);
                         String httpMethod = "HEALTH".equals(operation) || "HEALTH_LIVE".equals(operation) ||
                             "AGENT_AVAILABILITY".equals(operation) || "INTERACTION_STATUS".equals(operation) ||
                             "INTERACTION_PAYMENT_STATUS".equals(operation) ? "GET" :
@@ -1273,7 +1294,7 @@ public class MainActivity extends Activity {
                             "INTERACTION_MESSAGE".equals(operation) || "INTERACTION_CHAT_TEXT".equals(operation) || "INTERACTION_PAYMENT_FORM".equals(operation) || "INTERACTION_CANCEL".equals(operation) ||
                             "INTERACTION_COMMUNICATION_CLOSE".equals(operation) ||
                             "INTERACTION_DEVICE".equals(operation) || "INTERACTION_PAYMENT".equals(operation) ||
-                            "INTERACTION_RECEIPT_UPLOAD".equals(operation) || "ORDER_SURVEY".equals(operation) ? "POST" : operation;
+                            "INTERACTION_CHAT_IMAGE".equals(operation) || "INTERACTION_RECEIPT_UPLOAD".equals(operation) || "ORDER_SURVEY".equals(operation) ? "POST" : operation;
                         connection.setRequestMethod(httpMethod);
                         if ("INTERACTION_MESSAGE".equals(operation) || "INTERACTION_PAYMENT_FORM".equals(operation))
                             android.util.Log.i("B3FormAudit","stage=HTTP_OUTBOUND type=FORM fields="+approvalFormFields+
@@ -1285,6 +1306,7 @@ public class MainActivity extends Activity {
                         if ("POST".equals(httpMethod)) {
                             final long bodyWriteStartedAt=android.os.SystemClock.elapsedRealtime();
                             connection.setRequestProperty("Content-Type", paymentReceiptBytes==null?"application/json":paymentReceiptMime);
+                            if("INTERACTION_CHAT_IMAGE".equals(operation))connection.setRequestProperty("X-Chat-Image-Text","Imagen adjunta");
                             if (key != null) connection.setRequestProperty("Idempotency-Key", key);
                             connection.setDoOutput(true);
                             try (java.io.OutputStream output = connection.getOutputStream()) {
@@ -1539,12 +1561,13 @@ public class MainActivity extends Activity {
                 WebChromeClient.FileChooserParams params) {
                 if (paymentFileCallback != null) paymentFileCallback.onReceiveValue(null);
                 paymentFileCallback = callback;
+                chatImageChooser=java.util.Arrays.stream(params.getAcceptTypes()).anyMatch(t->t!=null&&t.contains("image/webp"));
                 try {
                     Intent select = new Intent(Intent.ACTION_GET_CONTENT);
                     select.addCategory(Intent.CATEGORY_OPENABLE);
                     select.setType("image/*");
-                    select.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/jpeg","image/png"});
-                    startActivityForResult(Intent.createChooser(select, "Seleccionar comprobante"), PAYMENT_FILE_REQUEST);
+                    select.putExtra(Intent.EXTRA_MIME_TYPES,chatImageChooser?new String[]{"image/jpeg","image/png","image/webp"}:new String[]{"image/jpeg","image/png"});
+                    startActivityForResult(Intent.createChooser(select, chatImageChooser?"Adjuntar imagen":"Seleccionar comprobante"), PAYMENT_FILE_REQUEST);
                     return true;
                 } catch (Exception error) {
                     paymentFileCallback = null;
