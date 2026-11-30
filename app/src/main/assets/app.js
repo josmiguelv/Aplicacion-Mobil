@@ -260,6 +260,42 @@ let selectedVacancyId=null;
 const storeAllowed=(s,m)=>!!s&&s.active!==false&&(m==='delivery'?s.delivery_enabled!==false:m==='pickup'?s.pickup_enabled!==false:s.dine_in_enabled===true);
 function availableStores(m){return shops.filter(s=>s.active!==false)}
 
+// Reception window is independent from the published service window.
+// Early reception still requires a real, successful agent availability check.
+function storeReceptionPhase(s,now=Date.now()){
+ const local=new Date(now-5*3600000);
+ const day=(local.getUTCDay()+6)%7,minute=local.getUTCHours()*60+local.getUTCMinutes();
+ const raw=s?.weeklyHours||s?.weekly_hours||s?.openingHours||s?.opening_hours||s?.schedule||s?.hours;
+ const read=i=>{
+  const item=Array.isArray(raw)?raw[i]:raw?.[['mon','tue','wed','thu','fri','sat','sun'][i]]??raw?.[storeDayKeys[i]]??raw?.[storeDayNames[i].toLowerCase()]??raw?.[String((i+1)%7)];
+  if(!item||item.closed===true||item.isClosed===true)return null;
+  const open=item.open||item.opensAt||item.openTime||item.open_time,close=item.close||item.closesAt||item.closeTime||item.close_time;
+  if(!validStoreTime(open)||!validStoreTime(close))return null;
+  const mins=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
+  return {start:mins(open),end:mins(close)};
+ };
+ if(s?.hoursConfigured!==true)return 'UNKNOWN';
+ const today=read(day),prev=read((day+6)%7);
+ if(prev&&prev.start>prev.end&&minute<prev.end)return 'OPEN';
+ if(!today)return raw?'CLOSED':s.isOpen===true?'OPEN':'UNKNOWN';
+ if(today.start===today.end)return s.isOpen===true?'OPEN':'UNKNOWN';
+ if(minute>=today.start&&(today.start>today.end||minute<today.end))return 'OPEN';
+ if(minute<today.start){
+  // Do not reopen the just-finished overnight shift before the next opening.
+  if(prev&&prev.start>prev.end&&minute>=prev.end)return 'CLOSED';
+  return 'EARLY';
+ }
+ return 'CLOSED';
+}
+function storeCanReceive(s,now=Date.now()){
+ return ['OPEN','EARLY'].includes(storeReceptionPhase(s,now));
+}
+function scheduledStoreHoursValid(s,dateTime){
+ const at=reservationTimeValue(dateTime);
+ if(!Number.isFinite(at))return false;
+ return storeReceptionPhase(s,at)==='OPEN';
+}
+
 function pickupAvailabilityIssue(s,{scheduled=false}={}){
  if(!st.configReady)return 'No pudimos verificar la disponibilidad del local. Inténtalo nuevamente.';
  if(!s)return 'El local seleccionado ya no figura en la configuración publicada. Elige otro local.';
@@ -270,7 +306,8 @@ function pickupAvailabilityIssue(s,{scheduled=false}={}){
  if(scheduled){
   if(s.reservation_enabled===false)return 'Este local no tiene habilitado el recojo programado.';
   if(s.reservation_enabled!==true)return 'No pudimos confirmar si el recojo programado está habilitado.';
-  // A verified dated quote is authoritative for scheduled pickup; do not use a current-time flag here.
+  if(!storeCanReceive(s))return 'El local se encuentra fuera de su horario de recepción de pedidos.';
+  // A verified dated quote is authoritative for scheduled pickup.
   if(!reservationQuote||reservationQuote.storeId!==s.id||
     reservationQuote.dateTime!==st.reservationAt||
     reservationQuote.agentAvailable!==true)
@@ -278,8 +315,7 @@ function pickupAvailabilityIssue(s,{scheduled=false}={}){
   return '';
  }
  if(s.hoursConfigured!==true)return 'El local aún no tiene un horario de atención publicado.';
- if(s.isOpen===false)return 'El local se encuentra fuera de su horario de atención.';
- if(s.isOpen!==true)return 'No pudimos verificar si el local está abierto. Inténtalo nuevamente.';
+ if(!storeCanReceive(s))return 'El local se encuentra fuera de su horario de recepción de pedidos.';
  return '';
 }
 const pickupAgentStatus=new Map();
@@ -312,7 +348,7 @@ async function refreshPickupAgentStatus({reloadConfig=false}={}){
   if(!st.configReady)throw Error('No se pudo confirmar el catálogo de sedes.');
   const api=window.B3OrderAvailability;
   const candidates=shops.filter(s=>s.active===true&&s.pickup_enabled===true&&
-   s.hoursConfigured===true&&s.isOpen===true);
+   storeCanReceive(s));
   if(candidates.length&&!api?.checkAgentAvailability)
    throw Error('No se pudo iniciar la consulta de atención de las sedes.');
   const results=await Promise.all(candidates.map(async store=>{
@@ -344,7 +380,7 @@ async function refreshPickupAgentStatus({reloadConfig=false}={}){
     (st.stage==='locations'||fulfillmentModal==='pickup'))render();
 }
 function eligibleForPickup(s){return !!s&&s.active===true&&s.pickup_enabled===true&&
- s.hoursConfigured===true&&s.isOpen===true&&pickupAgentStatus.get(String(s.id))===true}
+ storeCanReceive(s)&&pickupAgentStatus.get(String(s.id))===true}
 function recentVerifiedPickupStore(id){
  const key=String(id),checkedAt=pickupAgentCheckedAt.get(key);
  const selected=shops.find(s=>String(s.id)===key);
@@ -367,7 +403,7 @@ function storeStatusHtml(s){
  if(s.active!==true||s.pickup_enabled!==true)
   return '<span class="pickup-status closed">No disponible para recojo</span>';
  if(s.hoursConfigured!==true)return '<span class="pickup-status closed">Horario no confirmado</span>';
- if(s.isOpen!==true)return '<span class="pickup-status closed">Cerrado</span>';
+ if(!storeCanReceive(s))return '<span class="pickup-status closed">Cerrado</span>';
  const id=String(s.id);
  if(pickupAgentCheckState==='loading'&&!pickupAgentStatus.has(id))
   return '<span class="pickup-status checking">Consultando...</span>';
@@ -376,7 +412,7 @@ function storeStatusHtml(s){
  const available=pickupAgentStatus.get(id)===true;
  const until=available&&/^([01]\d|2[0-3]):[0-5]\d$/.test(s.closesAt||'')?' · Hasta las '+esc(s.closesAt):'';
  return '<span class="pickup-status '+(available?'open':'closed')+'">'+
-  (available?'Abierto':'No disponible')+until+'</span>';
+  (available?(storeReceptionPhase(s)==='EARLY'?'Atención anticipada':'Abierto'):'No disponible')+until+'</span>';
 }
 function straightDistanceKm(s){
  if(!st.coords||!Number.isFinite(st.coords.lat)||!Number.isFinite(st.coords.lng)||
@@ -528,7 +564,8 @@ function eligibleDeliveryCandidates(destination,storeList=shops){
  // delivery_enabled:true does not override today's published closed hours.
  const enabled=storeList.filter(store=>store&&store.active===true&&store.delivery_enabled===true);
  if(!enabled.length)throw Error('No hay locales habilitados para delivery en la publicación actual.');
- const open=enabled.filter(store=>store.hoursConfigured===true&&store.isOpen===true);
+ const open=enabled.filter(store=>storeCanReceive(store)&&
+  (st.scheduleMode!=='reservation'||(store.reservation_enabled===true&&scheduledStoreHoursValid(store,st.reservationAt))));
  if(!open.length){
   if(enabled.length===1&&enabled[0].hoursConfigured===true&&enabled[0].isOpen===false)
    throw Error(String(enabled[0].name||'El local publicado')+' está cerrado en este momento. No hay otros locales abiertos publicados para delivery.');
@@ -1656,7 +1693,7 @@ async function requestBackendOrderAvailability({address,district,run,silent,expi
    continue;
   }
   if(!active())return false;
-  if(check.available){selected=store;break}
+  if(check.available&&storeCanReceive(store)){selected=store;break}
  }
  if(!selected){
   deliveryAvailability={status:'UNAVAILABLE',storeName:'',candidateNames:[],
@@ -1671,6 +1708,7 @@ async function requestBackendOrderAvailability({address,district,run,silent,expi
  if(!active())return false;
  // Freeze the valid quote before CREATE; catalog refresh during agent checks must not reuse stale pricing.
  const quoteBeforeCreate=acceptedCatalogQuote(selected,address,district);
+ if(!storeCanReceive(selected))throw Error('La sede ha cerrado antes de registrar la solicitud.');
  const entry=api.prepareInteraction({appId:APP_ID,storeId:selected.id,catalogRevision:publishedRevision,
   items:publishedOrderItems(),address,district,customer:deliveryRequestCustomer(address,district),
   orderForm:deliveryOrderTicketForm(address,district),orderAcceptanceRequired:acceptancePolicy?.enabled??publishedOrderAcceptance.enabled,orderAcceptanceMinutes:acceptancePolicy?.minutes??publishedOrderAcceptance.minutes,orderTriedStores:expiredStores});
@@ -3187,20 +3225,21 @@ async function checkReservationQuote(){
   if(mode==='delivery'){
    const api=window.B3OrderAvailability;
    if(!api?.checkAgentAvailability)throw Error('No se pudo consultar la atención de Delivery.');
-   const candidates=eligibleDeliveryCandidates(deliveryLocation).filter(c=>storeAvailabilitySetting(c.store)===true);
+   const candidates=eligibleDeliveryCandidates(deliveryLocation,permitted).filter(c=>storeAvailabilitySetting(c.store)===true);
    for(const candidate of candidates){
     if(generation!==reservationQuoteGeneration)return;
     const quote=quoteForDeliveryCandidate(candidate);
     if(!quote.paymentMethods.length)continue;
     const check=await api.checkAgentAvailability({appId:APP_ID,storeId:candidate.store.id});
     if(generation!==reservationQuoteGeneration)return;
-    if(check.available){selected={...quote,date:params.date,time:params.time,revision:publishedRevision,agentAvailable:true};break;}
+    if(check.available&&storeCanReceive(candidate.store)){selected={...quote,date:params.date,time:params.time,revision:publishedRevision,agentAvailable:true};break;}
    }
   }else {
    // One failing store must not prevent the remaining published stores from being checked.
    const failures=[];
    for(const candidate of permitted){
    if(generation!==reservationQuoteGeneration)return;
+   if(!storeCanReceive(candidate))continue;
    const query=candidate?{...params,storeId:candidate.id}:params;
    let status=0,result=null,transportError='';
    try{
@@ -4121,6 +4160,7 @@ async function submitPickupRequest(){
    },orderForm:form,orderAcceptanceRequired:publishedOrderAcceptance.enabled,orderAcceptanceMinutes:publishedOrderAcceptance.minutes});
   const availability=await api.checkAgentAvailability({appId:APP_ID,storeId:selected.id});
   if(!availability.available)throw Error('La tienda seleccionada no tiene un agente disponible en este momento.');
+  if(!storeCanReceive(selected))throw Error('La sede ha cerrado antes de registrar la solicitud.');
   await api.createInteraction(entry);
   const current=api.readInteraction?.()||entry;
   if(current.interactionId&&current.messageDelivered!==true)ensureFormDelivery(current);
