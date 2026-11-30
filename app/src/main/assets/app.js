@@ -3497,23 +3497,23 @@ function availability(){
     'No podemos confirmar tu Delivery por el momento';
   const note=cancelled?'No enviaremos otra solicitud automáticamente.':
    rejected?'El rechazo de estos productos no significa que Delivery esté deshabilitado.':'No se ha creado una nueva solicitud de atención.';
-  return `<div class="page b3-fulfillment-outcome${unavailable?' b3-delivery-unavailable':rejected?' b3-delivery-unavailable b3-products-unconfirmed':''}">
+  return `<div class="page b3-fulfillment-outcome${unavailable?' b3-delivery-unavailable':rejected?' b3-delivery-unavailable b3-products-unconfirmed':cancelled?' b3-delivery-unavailable b3-request-cancelled':''}">
    ${heading('Opciones para tu pedido','app')}
    <section class="b3-fulfillment-outcome-card" role="status">
     <span class="b3-fulfillment-outcome-kicker">POLLOS B3 · TU PEDIDO</span>
-    <div class="b3-fulfillment-outcome-icon">${unavailable?'<img src="images/b3_delivery_unavailable.webp" alt="Pollos B3: Delivery no disponible por ahora" width="720" height="720" onerror="this.onerror=null;this.src=&quot;images/pollosb3-header-logo.png&quot;;this.classList.add(&quot;b3-outcome-fallback&quot;)">':rejected?'<img src="images/b3_products_unconfirmed.webp" alt="Pollos B3: Productos no confirmados" width="720" height="720" onerror="this.onerror=null;this.src=&quot;images/pollosb3-header-logo.png&quot;;this.classList.add(&quot;b3-outcome-fallback&quot;)">':ic('store',30)}</div>
+    <div class="b3-fulfillment-outcome-icon">${unavailable?'<img src="images/b3_delivery_unavailable.webp" alt="Pollos B3: Delivery no disponible por ahora" width="720" height="720" onerror="this.onerror=null;this.src=&quot;images/pollosb3-header-logo.png&quot;;this.classList.add(&quot;b3-outcome-fallback&quot;)">':rejected?'<img src="images/b3_products_unconfirmed.webp" alt="Pollos B3: Productos no confirmados" width="720" height="720" onerror="this.onerror=null;this.src=&quot;images/pollosb3-header-logo.png&quot;;this.classList.add(&quot;b3-outcome-fallback&quot;)">':cancelled?'<img src="images/b3_request_cancelled.webp" alt="Pollos B3: Te esperamos pronto" width="720" height="720" onerror="this.onerror=null;this.src=&quot;images/pollosb3-header-logo.png&quot;;this.classList.add(&quot;b3-outcome-fallback&quot;)">':ic('store',30)}</div>
     <h2>${esc(headingText)}</h2>
-    <p>${esc(unavailable&&deliveryAvailability.reason==='NO_AGENTS'?'Por el momento no encontramos una sede disponible para atender tu Delivery. Puedes elegir recojo en tienda o intentarlo más tarde.':rejected?'No pudimos confirmar tu pedido. Revisa nuestra carta y elige otras opciones.':deliveryAvailability.message||'Puedes revisar otras formas de recibir tu pedido.')}</p>
+    <p>${esc(unavailable&&deliveryAvailability.reason==='NO_AGENTS'?'Por el momento no encontramos una sede disponible para atender tu Delivery. Puedes elegir recojo en tienda o intentarlo más tarde.':rejected?'No pudimos confirmar tu pedido. Revisa nuestra carta y elige otras opciones.':cancelled?'Tu solicitud se canceló correctamente. Puedes realizar un nuevo pedido cuando desees.':deliveryAvailability.message||'Puedes revisar otras formas de recibir tu pedido.')}</p>
     <div class="b3-fulfillment-outcome-info">${ic('cart',17)}
-      <span>${unavailable?'<strong>Tu carrito está a salvo</strong><small>Conservamos tus productos y cantidades.</small>':rejected?'<strong>¡Elijamos algo diferente!</strong><small>Puedes realizar una nueva solicitud con otros productos.</small>':'Conservamos tus productos y cantidades en el carrito.'}</span>
+      <span>${unavailable||cancelled?'<strong>Tu carrito está a salvo</strong><small>Conservamos tus productos y cantidades.</small>':rejected?'<strong>¡Elijamos algo diferente!</strong><small>Puedes realizar una nueva solicitud con otros productos.</small>':'Conservamos tus productos y cantidades en el carrito.'}</span>
     </div>
-    ${unavailable||rejected?'':`<p class="b3-fulfillment-outcome-note">${esc(note)}</p>`}
+    ${unavailable||rejected||cancelled?'':`<p class="b3-fulfillment-outcome-note">${esc(note)}</p>`}
    </section>
    <div class="b3-fulfillment-outcome-actions">
-    ${rejected?'<button class="primary full" data-rejected-new-catalog="1">Explorar nuestra carta</button>':'<button class="primary full" data-availability-pickup="1">Elegir Recojo en tienda</button>'}
+    ${rejected?'<button class="primary full" data-rejected-new-catalog="1">Explorar nuestra carta</button>':cancelled?'<button class="primary full" data-screen="cart">Volver a mi carrito</button><button class="outline full" data-availability-pickup="1">Elegir Recojo en tienda</button>':'<button class="primary full" data-availability-pickup="1">Elegir Recojo en tienda</button>'}
     ${!rejected&&!cancelled?'<button class="outline full" data-availability-retry="1">Reintentar Delivery</button>':''}
     ${unavailable&&deliveryAvailability.reason==='NO_COVERAGE'?'<button class="outline full" data-screen="deliveryAddress">Modificar dirección de entrega</button>':''}
-     <button class="${unavailable||rejected?'b3-outcome-home':'outline full'}" data-checkout-leave="1">Volver al inicio</button>
+     <button class="${unavailable||rejected||cancelled?'b3-outcome-home':'outline full'}" data-checkout-leave="1">Volver al inicio</button>
    </div>
   </div>`;
  }
