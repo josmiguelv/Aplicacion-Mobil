@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+const ctx={};vm.runInNewContext(readFileSync(new URL('../app/src/main/assets/pickup-order-contract.js',import.meta.url),'utf8'),ctx);
+const api=ctx.B3PickupOrderContract;
+const input={storeName:'Fixture',customerName:'Cliente Prueba',customerPhone:'+51999999999',when:'scheduled',dateTime:'2026-11-30T17:53',items:[{name:'Producto',quantity:1,unitPrice:12}]};
+const f=api.approval(input).form.fields.find(x=>x.variable==='Fecha y hora').value;
+assert.equal(f,'30/11/2026 · 5:53 p. m.');
+for(const dateTime of [input.dateTime,f])assert.equal(api.payment({...input,dateTime,method:'cash',cashAmount:12,orderCode:'TEST'}).form.fields.find(x=>x.variable==='Fecha y hora').value,f);
+assert.ok(!api.approval({...input,when:'now'}).form.fields.some(x=>x.variable==='Fecha y hora'));
+assert.throws(()=>api.approval({...input,dateTime:'2026-11-31T17:53'}));
+console.log('PASS: exact scheduled pickup date in both FORMs');

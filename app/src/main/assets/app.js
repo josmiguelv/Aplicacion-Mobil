@@ -3273,7 +3273,8 @@ function reservationSummary(){
  if(st.scheduleMode!=='reservation'||!st.reservationAt)return '';
  try{
   const when=window.B3ReservationForms.schedule(st.reservationAt);
-  return 'Reserva para el '+when.date+' · '+when.interval;
+  const [h,m]=st.reservationAt.split('T')[1].split(':').map(Number);
+  return when.date+' · '+(h%12||12)+':'+String(m).padStart(2,'0')+' '+(h<12?'a. m.':'p. m.');
  }catch{return ''}
 }
 // Build a truthful reservation preview from the published store and verified quote.
