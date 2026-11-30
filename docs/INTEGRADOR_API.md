@@ -78,3 +78,6 @@ $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 
 ## Verificación pendiente
 Esta actualización es documental; no ejecuta pedidos ni pruebas de producción. Pendientes de certificación: imágenes en ambos sentidos, expiraciones, mapeos de cierre, 409, reconexión/reinicio, pago sin espera, aislamiento simultáneo, estados de lectura/escritura si existen. Contrastar contratos del servidor antes de cambiarlos. Los ejemplos son ilustrativos y no credenciales reales.
+
+## Confirmación posterior del usuario
+El usuario confirmó que el envío Android → TU VERSO y la recepción TU VERSO → Android se solucionaron antes de la preparación de Play Store. No implica certificación de la nueva compilación Release, zoom, recuperación, tamaños o pruebas simultáneas; repetir casos en RELEASE_TESTING.md. La API y el Integrador no fueron modificados en esta rama.
