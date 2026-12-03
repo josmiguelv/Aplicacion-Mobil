@@ -748,6 +748,14 @@ public class MainActivity extends Activity {
          * Uses Android's available geocoder (no paid Google Routes API). This is
          * an approximate location; reject results without a street reference.
          */
+        private String normalizeDeliveryAddress(String value) {
+            if (value == null) return "";
+            return java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").toLowerCase(new Locale("es", "PE"))
+                .replaceAll("\\b(av|avda)\\.?\\s+", "avenida ")
+                .replaceAll("\\b(jr)\\.?\\s+", "jiron ")
+                .replaceAll("[^a-z0-9]+", " ").trim();
+        }
         @JavascriptInterface public void geocodeDeliveryAddress(String json) {
             new Thread(() -> {
                 String token = "";
@@ -770,13 +778,20 @@ public class MainActivity extends Activity {
                             if (!item.hasLatitude() || !item.hasLongitude()) continue;
                             if (item.getCountryCode() != null && !"PE".equalsIgnoreCase(item.getCountryCode())) continue;
                             if (item.getThoroughfare() == null || item.getThoroughfare().trim().isEmpty()) continue;
+                            String road = normalizeDeliveryAddress(item.getThoroughfare());
+                            String number = normalizeDeliveryAddress(item.getSubThoroughfare());
+                            String requested = normalizeDeliveryAddress(address);
+                            String wantedDistrict = normalizeDeliveryAddress(district);
+                            if (number.isEmpty() || !requested.equals(road + " " + number)) continue;
+                            if (!wantedDistrict.equals(normalizeDeliveryAddress(item.getLocality())) &&
+                                !wantedDistrict.equals(normalizeDeliveryAddress(item.getSubAdminArea()))) continue;
                             double lat = item.getLatitude(), lng = item.getLongitude();
                             // Geographic bounds of Peru. Coverage is always calculated by the server.
                             if (lat < -19 || lat > 1 || lng < -83 || lng > -68) continue;
                             latitude = lat; longitude = lng; break;
                         }
                     }
-                    if (latitude == null) throw new IllegalStateException("No se ubicó una calle exacta. Usa la ubicación actual cuando estés en el destino.");
+                    if (latitude == null) throw new IllegalStateException("No pudimos verificar la calle, número y distrito. Revisa la dirección o usa tu ubicación actual en el destino.");
                 } catch (Exception ex) {
                     error = ex.getMessage() == null ? "No se pudo localizar la dirección" : ex.getMessage();
                 }
@@ -1580,6 +1595,11 @@ public class MainActivity extends Activity {
                 if (currentListener != null) {
                     locationManager.removeUpdates(currentListener);
                     currentListener = null;
+                }
+                if (!location.hasAccuracy() || !Float.isFinite(location.getAccuracy()) ||
+                    location.getAccuracy() > 100f) {
+                    sendLocation(null,null,"No pudimos obtener tu ubicación con suficiente precisión. Intenta nuevamente o escribe tu dirección.");
+                    return;
                 }
                 sendLocation(location.getLatitude(),location.getLongitude(),null);
             };
