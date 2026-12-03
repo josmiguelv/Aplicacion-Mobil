@@ -73,6 +73,32 @@ try {
     Request-Secret 'B3_UPLOAD_KEY_PASSWORD' 'Key password'
     Run-Checked '.\gradlew.bat' @('--no-daemon',':app:lintRelease',':app:assembleRelease',':app:bundleRelease')
     $bundle = Get-Item 'app/build/outputs/bundle/release/app-release.aab'
+    # Inspect actual packaged dependencies, not just the Java source tree.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($bundle.FullName)
+    try {
+        $nativeLibraries = @($archive.Entries | Where-Object { $_.FullName -match '\.so
+    $verify = & jarsigner '-J-Duser.language=en' '-J-Duser.country=US' -verify $bundle.FullName 2>&1
+    if ($LASTEXITCODE -ne 0 -or ($verify | Out-String) -notmatch '(?im)^\s*jar verified\.') { throw 'AAB signature verification failed.' }
+    Get-FileHash $bundle.FullName -Algorithm SHA256
+    Write-Host "Signed bundle: $($bundle.FullName)"
+    Write-Host 'NOT published. Verify bundletool, 16 KiB, Firebase certificates, legal workflow and physical QA before uploading.'
+} finally {
+    foreach ($name in $temporarySecrets) {
+        [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+    }
+    Pop-Location
+}
+ } | ForEach-Object { $_.FullName })
+    } finally { $archive.Dispose() }
+    if ($nativeLibraries.Count -eq 0) {
+        Write-Host '16 KiB preflight: no native .so libraries found in the AAB.'
+    } else {
+        Write-Host 'Native libraries found; ELF LOAD alignment and generated APK alignment require verification:'
+        $nativeLibraries | ForEach-Object { Write-Host $_ }
+        throw '16 KiB certification pending: verify native ELF segments and bundletool-generated APKs before publication.'
+    }
+
     $verify = & jarsigner '-J-Duser.language=en' '-J-Duser.country=US' -verify $bundle.FullName 2>&1
     if ($LASTEXITCODE -ne 0 -or ($verify | Out-String) -notmatch '(?im)^\s*jar verified\.') { throw 'AAB signature verification failed.' }
     Get-FileHash $bundle.FullName -Algorithm SHA256
