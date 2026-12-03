@@ -12,7 +12,7 @@ Consultar PRIVACY_POLICY_DRAFT.md para el borrador interno y el proceso real de 
 - Confirmar OAuth Web Client ID público y certificados SHA-1/SHA-256 de upload y Play App Signing en Firebase; obtener google-services.json vigente si procede, sin secretos privados.
 - Confirmar cuenta Play Console (personal/organización, fecha de creación, verificación y acceso a producción); si personal posterior al 13/11/2023, prueba cerrada >=12 testers durante 14 días consecutivos antes de solicitar acceso a producción.
 - Confirmar icono, gráfico y capturas reales de Release, recursos de marca y datos de prueba. Los cuatro WebP de splash/espera/pago están versionados; verificar su render en el APK final. Generar gráficos candidatos con python scripts/prepare-store-assets.py (Pillow), revisar build/playstore-assets y usar capturas reales. No publicar capturas con PII.
-- Compilar y validar con SDK local; no se ejecutó compilación ni CI en la preparación documental.
+- Preflight Debug local confirmado por el usuario en 98110d5 (56 s); falta repetir tras cambios posteriores y certificar Release.
 
 ## Construcción en Windows
 Instalar Android SDK Platform 36, Build Tools 35.0.0 (o versión compatible instalada), Platform Tools, JDK17 y Node22. Ejecutar scripts/prepare-playstore.ps1 para preflight, pruebas focalizadas, lint y APK debug. Después completar la configuración privada de firma y legal; véase SIGNING_GUIDE.md. Para release: .\scripts\prepare-playstore.ps1 -Release. Verificar AAB con bundletool validate y jarsigner -verify, manifest y APK generado; Android Studio APK Analyzer / bundletool dump config y dispositivo 16KiB. No subir si falla un control. Nunca bajar target SDK para ocultar un fallo.
@@ -35,3 +35,6 @@ Fuentes oficiales:
 - https://support.google.com/googleplay/android-developer/answer/10787469
 - https://support.google.com/googleplay/android-developer/answer/9866151
 - https://support.google.com/googleplay/android-developer/answer/9858738
+
+## Control de 16 KiB
+El script Release inspecciona el AAB para detectar archivos .so y detiene el preflight si encuentra bibliotecas nativas pendientes de revisar. La ausencia de .so no sustituye la validación del AAB, APKs derivados y prueba en entorno de 16 KiB. El script no publica archivos.
