@@ -6172,7 +6172,8 @@ async function processFirstFormExpiry(){
 }
 setInterval(()=>{
  const entry=window.B3OrderAvailability?.readInteraction?.();
- const label=firstFormClock(entry);document.querySelectorAll('[data-first-form-clock]').forEach(n=>{n.textContent=label||'00:00'});
+ const clocks=document.querySelectorAll('[data-first-form-clock]');
+ if(clocks.length){const label=firstFormClock(entry)||'00:00';clocks.forEach(n=>{if(n.textContent!==label)n.textContent=label});}
  void processFirstFormExpiry();
 },1000);
 let lastLocalExpiryInteractionId='';
@@ -6191,8 +6192,8 @@ function showLocalPaymentExpiry(entry){
 }
 setInterval(()=>{
  const entry=window.B3OrderAvailability?.readInteraction?.();
- const label=personalCheckoutCountdown();
- document.querySelectorAll('[data-checkout-remaining]').forEach(node=>{if(node.textContent!==label)node.textContent=label});
+ const clocks=document.querySelectorAll('[data-checkout-remaining]');
+ if(clocks.length){const label=personalCheckoutCountdown();clocks.forEach(node=>{if(node.textContent!==label)node.textContent=label});}
  if(entry?.paymentConfirmation?.status==='EXPIRED'||(entry?.paymentConfirmation?.status==='SENT'&&Number.isFinite(entry.paymentConfirmation.deadline)&&Date.now()>=entry.paymentConfirmation.deadline))showLocalPaymentExpiry(entry);
 },1000);
 document.addEventListener('visibilitychange',()=>{
