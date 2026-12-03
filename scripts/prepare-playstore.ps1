@@ -5,6 +5,10 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 $temporarySecrets = @()
+$signingNames = @('B3_UPLOAD_KEYSTORE','B3_UPLOAD_KEY_ALIAS','B3_UPLOAD_STORE_PASSWORD','B3_UPLOAD_KEY_PASSWORD')
+$originalSigning = @{}
+foreach ($name in $signingNames) { $originalSigning[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
+$requires16KiBVerification = $false
 function Run-Checked([string]$program, [string[]]$arguments) {
     & $program @arguments
     if ($LASTEXITCODE -ne 0) { throw "$program failed (exit $LASTEXITCODE)." }
@@ -55,6 +59,7 @@ try {
     Run-Checked 'node' @('--test','scripts/android-api-env.test.mjs','scripts/mobile-chat-agent-images.test.mjs','scripts/playstore-release.test.mjs')
     Run-Checked 'node' @('scripts/app-links-smoke.mjs')
     if (-not $Release) {
+        foreach ($name in $signingNames) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
         Run-Checked '.\gradlew.bat' @('--no-daemon',':app:lintDebug',':app:assembleDebug')
         Write-Host 'Debug validation completed. Run physical acceptance tests before Release.'
         return
@@ -90,6 +95,33 @@ try {
     } else {
         Write-Host 'Native libraries found; ELF LOAD alignment and generated APK alignment require verification:'
         $nativeLibraries | ForEach-Object { Write-Host $_ }
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($bundle.FullName)
+        try {
+            foreach ($entry in $archive.Entries) {
+                if ($entry.FullName -notmatch '/lib/(arm64-v8a|x86_64)/[^/]+\.so$') { continue }
+                $memory = New-Object System.IO.MemoryStream
+                $stream = $entry.Open()
+                try { $stream.CopyTo($memory); $bytes = $memory.ToArray() } finally { $stream.Dispose(); $memory.Dispose() }
+                if ($bytes.Length -lt 64 -or $bytes[0] -ne 127 -or $bytes[1] -ne 69 -or $bytes[2] -ne 76 -or $bytes[3] -ne 70 -or $bytes[4] -ne 2 -or $bytes[5] -ne 1) { throw "Unsupported ELF64 header: $($entry.FullName)" }
+                $offset = [BitConverter]::ToUInt64($bytes, 32)
+                $size = [BitConverter]::ToUInt16($bytes, 54)
+                $count = [BitConverter]::ToUInt16($bytes, 56)
+                if ($size -lt 56 -or $count -eq 0 -or $offset -gt $bytes.Length -or ($offset + [long]$size * $count) -gt $bytes.Length) { throw "Invalid ELF program headers: $($entry.FullName)" }
+                $loads = 0
+                for ($i = 0; $i -lt $count; $i++) {
+                    $p = [int]($offset + $i * $size)
+                    if ([BitConverter]::ToUInt32($bytes, $p) -ne 1) { continue }
+                    $loads++
+                    $alignment = [BitConverter]::ToUInt64($bytes, ($p + 48))
+                    $fileOffset = [BitConverter]::ToUInt64($bytes, ($p + 8))
+                    $virtualAddress = [BitConverter]::ToUInt64($bytes, ($p + 16))
+                    if ($alignment -lt 16384 -or ($alignment -band ($alignment - 1)) -ne 0 -or ($fileOffset % 16384) -ne ($virtualAddress % 16384)) { throw "16 KiB ELF LOAD alignment failed: $($entry.FullName), alignment=$alignment" }
+                }
+                if ($loads -eq 0) { throw "No ELF LOAD segments: $($entry.FullName)" }
+                Write-Host "PASS: 16 KiB ELF LOAD alignment: $($entry.FullName)"
+            }
+        } finally { $archive.Dispose() }
+
         $requires16KiBVerification = $true
         Write-Warning '16 KiB certification pending: verify native ELF segments and bundletool-generated APKs before publication.'
     }
@@ -103,8 +135,8 @@ try {
     }
     Write-Host 'NOT published. Verify bundletool, 16 KiB, Firebase certificates, legal workflow and physical QA before uploading.'
 } finally {
-    foreach ($name in $temporarySecrets) {
-        [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+    foreach ($name in $signingNames) {
+        [Environment]::SetEnvironmentVariable($name, $originalSigning[$name], 'Process')
     }
     Pop-Location
 }
