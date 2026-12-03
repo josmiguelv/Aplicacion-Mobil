@@ -78,4 +78,10 @@ Diagnóstico: B3OrderTrace, B3TrafficAudit, B3FormAudit y mensajes de consola si
 Las especificaciones de prototipo V11/V12 y los bloqueos de reserva del 26/11 se retiraron del árbol vigente; permanecen recuperables en Git. El historial Git conserva especificaciones anteriores. La documentación vigente y las pruebas actuales prevalecen sobre descripciones de demo antiguas. Ver también [AGENTS.md](AGENTS.md) para reglas de cambios y [docs/INTEGRADOR_API.md](docs/INTEGRADOR_API.md) para el contrato de integración. La actualización documental no certifica backend ni pruebas físicas.
 
 ## Estado vigente de checkout y optimización
-Consultar [FORM y operación vigente](docs/FORM_OPERACION_VIGENTE.md). El orden de los ocho formularios cambió en 48b1a6e y requiere compilación limpia y regresión física. No se certifica por revisión documental. Las observaciones independientes de WebPollosB3 no están incorporadas.
+Consultar [FORM y operación vigente](docs/FORM_OPERACION_VIGENTE.md). El orden de los ocho formularios cambió en 48b1a6e; la validación Debug posterior fue exitosa, pero falta certificar la regresión física completa. No se certifica por revisión documental. Las observaciones independientes de WebPollosB3 no están incorporadas.
+
+### Ubicación y datos de contacto
+- Correo opcional en lugar de DNI en la interfaz de checkout.
+- Ubicación nativa: precisión máxima de 100 m; geocodificación manual exige calle, número y distrito. Las coincidencias alternativas son sugerencias de texto, no destinos aprobados.
+- Cambiar dirección o distrito invalida la ubicación y cotización previa; mapa externo para revisar coordenadas verificadas en delivery inmediato y programado. La cobertura sigue siendo responsabilidad del servidor.
+- El temporizador del primer FORM reutiliza su lectura de interacción por ciclo; no cambia plazos ni recuperación. No hay mediciones de rendimiento posteriores a este cambio.
