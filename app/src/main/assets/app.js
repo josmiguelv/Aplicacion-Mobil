@@ -4597,6 +4597,9 @@ function closeCancelledTerminal(entry,cause){
 function finishTerminalOrderCommunication(interactionId){
  if(!interactionId)return;
  b3TerminalChatIds.add(interactionId);
+ // A terminal conversation cannot send its unsent image draft anymore.
+ // Keep confirmed messages and previews, and leave other orders untouched.
+ b3ChatImageDrafts.delete(interactionId);
  try{localStorage.setItem('b3-terminal-chat-ids-v1',JSON.stringify([...b3TerminalChatIds]));}catch(error){console.warn('[B3] terminal persistence failed',error?.name);}
  const opening=b3WsOpeningRechecks.get(interactionId);
  if(opening!==undefined){clearTimeout(opening);b3WsOpeningRechecks.delete(interactionId)}
