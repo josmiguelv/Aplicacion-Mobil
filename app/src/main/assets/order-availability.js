@@ -541,11 +541,11 @@
       uniqueNames.size===productNames.length&&
       productNames.every((name,i)=>name.trim()&&
        !['subtotal','dirección y referencia','productos'].includes(name.trim().toLocaleLowerCase('es-PE'))&&
-       (name!=='Productos restantes'||i===7))&&
+       (name!=='Productos restantes'||i===productFields-1))&&
       labels[productFields]==='Subtotal'&&
       labels[productFields+1]==='Dirección y referencia'&&
       ticketFields.slice(0,productFields).every((field,i)=>
-       field.variable==='Productos restantes'&&i===7?
+       field.variable==='Productos restantes'&&i===productFields-1?
         field.value.includes(' × S/ '):
         /^\d+ × S\/ \d+(?:\.\d{2})?$/.test(field.value));
     if(!legacy&&!indexed&&!named)throw Error('El FORM tiene nombres de variables incompatibles.');

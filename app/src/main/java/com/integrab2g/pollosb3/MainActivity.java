@@ -1201,7 +1201,7 @@ public class MainActivity extends Activity {
                                     boolean named=!label.equalsIgnoreCase("Subtotal")&&
                                         !label.equalsIgnoreCase("Dirección y referencia")&&
                                         !label.equalsIgnoreCase("Productos")&&
-                                        (!label.equals("Productos restantes")||row==7)&&
+                                        (!label.equals("Productos restantes")||row==productsCount-1)&&
                                         (label.equals("Productos restantes")?
                                             value.contains(" × S/ "):
                                             value.matches("[0-9]+ × S/ [0-9]+(?:\\.[0-9]{2})?"));
