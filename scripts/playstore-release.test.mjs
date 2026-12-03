@@ -10,8 +10,8 @@ test('API 36 release candidate and permanent application identity',()=>{
   assert.match(gradle,/minSdk 24/);
   assert.match(gradle,/applicationId 'com\.integrab2g\.pollosb3'/);
   assert.match(gradle,/versionCode 23/);
-  assert.match(root,/8\.10\.1/);
-  assert.match(wrapper,/gradle-8\.11\.1-bin\.zip/);
+  assert.match(root,/9\.6\.0/);
+  assert.match(wrapper,/gradle-9\.8\.2-bin\.zip/);
 });
 test('publishable builds require private local signing and public legal configuration',()=>{
   assert.match(gradle,/signingConfigs\.uploadRelease/);
