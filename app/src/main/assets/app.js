@@ -4727,6 +4727,16 @@ async function sendChatTextFromOverlay(){
    send.disabled=!chatWritable(chatEntry());
  }
 }
+// Display verified FORM decisions as customer-friendly chat text, without changing transport.
+function b3AdvisorDisplayText(entry,msg){
+ const command=msg.text.trim().toLocaleLowerCase('es-PE').replace(/[.!?¡¿]+$/g,'').trim();
+ if(msg.type==='IMAGE'||!['aceptar','acepto','aceptado','aceptada'].includes(command))return msg.text;
+ if(entry.agentDecision==='ACCEPTED'&&msg.id===entry.agentMessageId)
+  return '¡Hola! Gracias por elegir Pollos B3. 🍗 Tu solicitud ha sido aceptada. Ya puedes continuar con el proceso de pago.';
+ if(entry.paymentConfirmation?.status==='ACCEPTED'&&msg.id===entry.paymentConfirmation.agentMessageId&&msg.id!==entry.agentMessageId)
+  return '¡Excelente! Tu pedido ha sido confirmado. Gracias por tu preferencia.';
+ return msg.text;
+}
 function chatTranscript(){
  const entry=chatEntry();
  if(!entry)return '<div class="b3-chat-empty">Aún no tienes una solicitud registrada. Cuando envíes un pedido, aquí aparecerá su seguimiento.</div>';
@@ -4754,7 +4764,7 @@ function chatTranscript(){
    if(!Number.isFinite(date))continue;
    seen.add(msg.id);
    const imageUrl=msg.type==='IMAGE'?window.B3ChatImageContract.safeImageUrl(msg.imageUrl):null;
-   lines.push({kind:'advisor',key:'chat:'+msg.id,text:msg.text,time:date,order:50,index:lines.length,...(imageUrl?{imageUrl}:{})});
+   lines.push({kind:'advisor',key:'chat:'+msg.id,text:b3AdvisorDisplayText(entry,msg),time:date,order:50,index:lines.length,...(imageUrl?{imageUrl}:{})});
  }
  const seenCustomer=new Set();
  for(const msg of [...confirmedChatMessages(entry.interactionId),...(b3ChatSent.get(entry.interactionId)||[])]){
