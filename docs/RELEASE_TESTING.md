@@ -27,3 +27,8 @@ Confirmación del usuario previa: chat bidireccional de imágenes solucionado en
 
 ## Regresión posterior a 48b1a6e
 Ejecutar los ocho FORM de las cuatro modalidades, con efectivo exacto y superior al total, Yape y Plin habilitados, fecha original, referencia, 7/8/9 productos distintos, recuperación de formularios históricos, ACK e idempotencia. Verificar orden visual en TU VERSO y tiempos de seguimiento WSS. No se han ejecutado estas pruebas en la última revisión documental.
+
+## Evidencia y regresión de ubicación — 03/12/2026
+- Usuario reportó funcionamiento físico de 155b515 y preflight Debug exitoso de 98110d5 (56 s, 46 tareas). No se certifican individualmente todos los casos de la tabla.
+- Probar sugerencias sin coincidencia exacta, distrito incorrecto, direcciones Mz/Lt, precisión superior a 100 m, edición durante consulta, mapa inmediato/programado y nueva tarifa. No aceptar sugerencias sin validación.
+- Tras 3399172 verificar expiración del FORM 1, cierre y recuperación de sede; medir inicio, memoria y tráfico en dispositivo antes de afirmar mejoras cuantitativas.
