@@ -2856,7 +2856,21 @@ function afterOrderDelivered(o){
  if(!o.review&&!o.reviewDismissed){reviewSheetOrderId=o.id;reviewScore=0;reviewTags=[];render()}
 }
 
-const menuCategories=['Todos','Pollos','Promociones','Combos','Bebidas'];
+// Keep the familiar category order; append categories from the published catalog.
+const preferredMenuCategories=['Pollos','Promociones','Combos','Bebidas'];
+function menuCategories(){
+ const normalize=value=>String(value||'').trim().toLocaleLowerCase('es-PE');
+ const published=new Map();
+ for(const p of products){
+  const name=String(p.cat||'').trim(),key=normalize(name);
+  if(key&&key!=='todos'&&!published.has(key))published.set(key,name);
+ }
+ const known=preferredMenuCategories.filter(name=>published.has(normalize(name)));
+ const knownKeys=new Set(known.map(normalize));
+ const extra=[...published].filter(([key])=>!knownKeys.has(key)).map(([,name])=>name)
+  .sort((a,b)=>a.localeCompare(b,'es-PE'));
+ return ['Todos',...known,...extra];
+}
 const categoryMatches=(p,c)=>String(p.cat||'').trim().toLocaleLowerCase('es-PE')===c.toLocaleLowerCase('es-PE');
 const comboProducts=()=>products.filter(p=>categoryMatches(p,'Combos'));
 
@@ -3005,7 +3019,7 @@ function home(){
   </div>`;
 }
 function card(p,index=-1){const inactive=promotionOutsideSchedule(p),blocked=promotionNotPurchasable(p);return `<article class="item" style="${inactive?'filter:grayscale(1);opacity:.62;':''}" ${blocked?'':'data-product="'+esc(p.id)+'"'}><div class="item-picture">${img(p,'',index>=0&&index<2)}<span>${inactive?'DESACTIVADO':p.isPublished?'Publicado':'Referencial'}</span></div><div class="item-text"><strong>${esc(p.name)}</strong>${inactive?'<small style="color:#b91c1c;font-weight:800">DESACTIVADO · Fuera del horario de promoción</small>':''}<div class="item-bottom"><b>${p.disabled?'Consultar':cash(p.price)}</b><button data-quick="${p.id}" ${blocked?'disabled':''} aria-label="Agregar ${esc(p.name)}">${ic('plus',20)}</button></div></div></article>`}
-function carta(){const term=(st.search||'').toLocaleLowerCase('es-PE');const list=products.filter(p=>(st.category==='Todos'||categoryMatches(p,st.category))&&(!term||(p.name+' '+p.desc+' '+p.cat).toLocaleLowerCase('es-PE').includes(term))).sort((a,b)=>{const pa=Number(a.price),pb=Number(b.price);return (Number.isFinite(pa)?pa:Infinity)-(Number.isFinite(pb)?pb:Infinity)||String(a.name||'').localeCompare(String(b.name||''),'es-PE')});return `<div class="carta"><h1>La carta</h1><p>Elige lo que más te gusta.</p><div class="filters">${menuCategories.map(c=>`<button data-filter="${esc(c)}" class="${c===st.category?'selected':''}">${esc(c)}</button>`).join('')}</div><div class="search-feedback">${st.search?`Resultados para «${esc(st.search)}» · <button data-clearsearch="1">Limpiar búsqueda</button>`:''}</div><div class="cards">${list.map((p,i)=>card(p,i)).join('')||'<p class="search-empty">No encontramos productos con estos filtros.</p>'}</div></div>`}
+function carta(){const categories=menuCategories();st.category=categories.find(c=>c.toLocaleLowerCase('es-PE')===String(st.category||'').toLocaleLowerCase('es-PE'))||'Todos';const term=(st.search||'').toLocaleLowerCase('es-PE');const list=products.filter(p=>(st.category==='Todos'||categoryMatches(p,st.category))&&(!term||(p.name+' '+p.desc+' '+p.cat).toLocaleLowerCase('es-PE').includes(term))).sort((a,b)=>{const pa=Number(a.price),pb=Number(b.price);return (Number.isFinite(pa)?pa:Infinity)-(Number.isFinite(pb)?pb:Infinity)||String(a.name||'').localeCompare(String(b.name||''),'es-PE')});return `<div class="carta"><h1>La carta</h1><p>Elige lo que más te gusta.</p><div class="filters">${categories.map(c=>`<button data-filter="${esc(c)}" class="${c===st.category?'selected':''}">${esc(c)}</button>`).join('')}</div><div class="search-feedback">${st.search?`Resultados para «${esc(st.search)}» · <button data-clearsearch="1">Limpiar búsqueda</button>`:''}</div><div class="cards">${list.map((p,i)=>card(p,i)).join('')||'<p class="search-empty">No encontramos productos con estos filtros.</p>'}</div></div>`}
 let b3OrdersFilter='all';
 function b3OrderStatus(o){
  const code=String(o.status||'');
