@@ -77,19 +77,7 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [System.IO.Compression.ZipFile]::OpenRead($bundle.FullName)
     try {
-        $nativeLibraries = @($archive.Entries | Where-Object { $_.FullName -match '\.so
-    $verify = & jarsigner '-J-Duser.language=en' '-J-Duser.country=US' -verify $bundle.FullName 2>&1
-    if ($LASTEXITCODE -ne 0 -or ($verify | Out-String) -notmatch '(?im)^\s*jar verified\.') { throw 'AAB signature verification failed.' }
-    Get-FileHash $bundle.FullName -Algorithm SHA256
-    Write-Host "Signed bundle: $($bundle.FullName)"
-    Write-Host 'NOT published. Verify bundletool, 16 KiB, Firebase certificates, legal workflow and physical QA before uploading.'
-} finally {
-    foreach ($name in $temporarySecrets) {
-        [Environment]::SetEnvironmentVariable($name, $null, 'Process')
-    }
-    Pop-Location
-}
- } | ForEach-Object { $_.FullName })
+        $nativeLibraries = @($archive.Entries | Where-Object { $_.FullName.EndsWith('.so', [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.FullName })
     } finally { $archive.Dispose() }
     if ($nativeLibraries.Count -eq 0) {
         Write-Host '16 KiB preflight: no native .so libraries found in the AAB.'
