@@ -31,3 +31,53 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
+  signed-release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/pollos-b3-playstore-v1'
+    needs: validation
+    runs-on: windows-latest
+    timeout-minutes: 40
+    environment: android-release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: android-actions/setup-android@v3
+      - name: SDK
+        shell: pwsh
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Signed release preflight
+        shell: pwsh
+        env:
+          B3_KEYSTORE_BASE64: ${{ secrets.B3_KEYSTORE_BASE64 }}
+          B3_UPLOAD_STORE_PASSWORD: ${{ secrets.B3_UPLOAD_STORE_PASSWORD }}
+          B3_UPLOAD_KEY_PASSWORD: ${{ secrets.B3_UPLOAD_KEY_PASSWORD }}
+          B3_UPLOAD_KEY_ALIAS: pollosb3-upload
+          B3_PRIVACY_POLICY_URL: https://pollosb3.com/privacidad
+          B3_ACCOUNT_DELETION_URL: https://pollosb3.com/eliminar-cuenta
+          B3_GOOGLE_WEB_CLIENT_ID: ${{ vars.B3_GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in @('B3_KEYSTORE_BASE64','B3_UPLOAD_STORE_PASSWORD','B3_UPLOAD_KEY_PASSWORD','B3_GOOGLE_WEB_CLIENT_ID')) {
+            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing release configuration: $name" }
+          }
+          $env:B3_UPLOAD_KEYSTORE = Join-Path $env:RUNNER_TEMP 'pollosb3-upload.jks'
+          $bt = Join-Path $env:RUNNER_TEMP 'bundletool-all-1.18.3.jar'
+          try {
+            [IO.File]::WriteAllBytes($env:B3_UPLOAD_KEYSTORE,[Convert]::FromBase64String($env:B3_KEYSTORE_BASE64))
+            Remove-Item Env:B3_KEYSTORE_BASE64
+            Invoke-WebRequest -Uri 'https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar' -OutFile $bt
+            ./scripts/prepare-playstore.ps1 -Release -BundletoolJar $bt
+          } finally {
+            Remove-Item -LiteralPath $env:B3_UPLOAD_KEYSTORE -Force -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pollos-b3-signed-aab
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 7
