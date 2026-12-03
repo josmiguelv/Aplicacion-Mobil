@@ -3413,7 +3413,7 @@ function reservationPicker(){
   (st.mode==='delivery'?
    '<div class="summary-card"><b>Dirección de entrega</b><p>'+
      esc([st.profile.address,st.profile.district].filter(Boolean).join(', ')||'Todavía no indicada')+
-   '</p><button type="button" class="primary full" style="background:#e60019;color:#fff;border:1px solid #e60019;font-weight:800;min-height:56px" data-gps="1" '+(deliveryGpsPending?'disabled':'')+'>'+ic('pin',18)+' Usar mi ubicación actual</button>'+(deliveryGpsMessage?'<p class="smallprint">'+esc(deliveryGpsMessage)+'</p>':'')+'<button type="button" class="outline full" data-reservation-address="1">'+
+   '</p><button type="button" class="primary full" style="background:#e60019;color:#fff;border:1px solid #e60019;font-weight:800;min-height:56px" data-gps="1" '+(deliveryGpsPending?'disabled':'')+'>'+ic('pin',18)+' Usar mi ubicación actual</button>'+(deliveryGpsMessage?'<p class="smallprint">'+esc(deliveryGpsMessage)+'</p>':'')+(!reservationAddressEditing?deliveryLocationPreview():'')+'<button type="button" class="outline full" data-reservation-address="1">'+
    (reservationAddressEditing?'Ocultar edición':'Editar dirección')+'</button>'+
    (reservationAddressEditing?
     '<label>Dirección<input id="b3-reservation-address" value="'+esc(st.profile.address)+'"></label>'+
@@ -5597,8 +5597,11 @@ if(b.hasAttribute('data-reservation-address')){
 if(b.hasAttribute('data-reservation-address-save')){
  const address=v('b3-reservation-address'),district=v('b3-reservation-district'),reference=v('b3-reservation-reference');
  if(address.trim().length<6||district.trim().length<2)return toast('Ingresa una dirección completa y el distrito.');
+ deliveryGpsPending=false;
+ if(deliveryGeocodeTask)deliveryGeocodeTask.reject('La dirección cambió. Vuelve a verificarla.');
  st.profile.address=address.trim();st.profile.district=district.trim();st.profile.reference=reference.trim();
- if(deliveryLocation?.source!=='gps'||deliveryLocation.key!==deliveryAddressKey(st.profile.address,st.profile.district))deliveryLocation=null;reservationQuote=null;st.store='';st.pay='';
+ if(!hasDeliveryDestination(st.profile.address,st.profile.district))deliveryLocation=null;
+ confirmedDeliveryReviewKey=null;reservationQuote=null;st.store='';st.pay='';
  reservationQuoteError='';reservationQuoteBusy=false;++reservationQuoteGeneration;reservationAddressEditing=false;save();render();autoCheckReservationQuote();return;
 }
 if(b.dataset.reservationPay){
