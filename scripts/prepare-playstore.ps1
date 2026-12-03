@@ -43,7 +43,7 @@ try {
         throw 'Install Android SDK Platform 36 using Android Studio > SDK Manager.'
     }
     $env:ANDROID_HOME = $sdk
-    $javaVersion = (& java -version 2>&1 | Out-String)
+    $javaVersion = (& cmd /c 'java -version 2>&1' | Out-String)
     if ($javaVersion -notmatch 'version "17(\.|\")') {
         Write-Warning 'Android build is validated with JDK 17; set JAVA_HOME to JDK 17 before Release.'
     }
@@ -90,6 +90,7 @@ try {
     } else {
         Write-Host 'Native libraries found; ELF LOAD alignment and generated APK alignment require verification:'
         $nativeLibraries | ForEach-Object { Write-Host $_ }
+        $requires16KiBVerification = $true
         Write-Warning '16 KiB certification pending: verify native ELF segments and bundletool-generated APKs before publication.'
     }
 
@@ -97,6 +98,9 @@ try {
     if ($LASTEXITCODE -ne 0 -or ($verify | Out-String) -notmatch '(?im)^\s*jar verified\.') { throw 'AAB signature verification failed.' }
     Get-FileHash $bundle.FullName -Algorithm SHA256
     Write-Host "Signed bundle: $($bundle.FullName)"
+    if ($requires16KiBVerification) {
+        throw 'AAB signature verified, but 16 KiB native-library certification is still pending. Do not upload this AAB to Google Play.'
+    }
     Write-Host 'NOT published. Verify bundletool, 16 KiB, Firebase certificates, legal workflow and physical QA before uploading.'
 } finally {
     foreach ($name in $temporarySecrets) {
