@@ -1,4 +1,4 @@
-# Pollos B3 — publicación Google Play (30/11/2026)
+# Pollos B3 — publicación Google Play (03/12/2026)
 
 Rama candidata: release/pollos-b3-playstore-v1. Solo Android. No modificar Integrador ni TU VERSO. App gratuita, categoría propuesta Comida y bebida, Perú, español (Perú). Nombre público propuesto Pollos B3; versionName 1.0.0, versionCode 23 (incrementar si Play ya recibió un código >=23), applicationId com.integrab2g.pollosb3 invariable.
 
@@ -11,7 +11,7 @@ Consultar PRIVACY_POLICY_DRAFT.md para el borrador interno y el proceso real de 
 - URL pública HTTPS de privacidad y URL pública funcional para solicitar eliminación de cuenta/datos. Debe existir proceso real que incluya Firebase Auth y sistemas de pedidos/chat, con identidad verificada, retención legal y respuesta al titular; no basta borrar datos del dispositivo. No afirmar eliminación remota si no existe. Configurar estas URLs en release; su verificación de negocio es externa.
 - Confirmar OAuth Web Client ID público y certificados SHA-1/SHA-256 de upload y Play App Signing en Firebase; obtener google-services.json vigente si procede, sin secretos privados.
 - Confirmar cuenta Play Console (personal/organización, fecha de creación, verificación y acceso a producción); si personal posterior al 13/11/2023, prueba cerrada >=12 testers durante 14 días consecutivos antes de solicitar acceso a producción.
-- Confirmar icono, gráfico y capturas reales de Release, recursos de marca pendientes y datos de prueba. Los cuatro WebP opcionales de splash/espera/pago no están en Git; la app tiene fallback al logo. Generar gráficos candidatos con python scripts/prepare-store-assets.py (Pillow), revisar build/playstore-assets y usar capturas reales. No publicar capturas con PII.
+- Confirmar icono, gráfico y capturas reales de Release, recursos de marca y datos de prueba. Los cuatro WebP de splash/espera/pago están versionados; verificar su render en el APK final. Generar gráficos candidatos con python scripts/prepare-store-assets.py (Pillow), revisar build/playstore-assets y usar capturas reales. No publicar capturas con PII.
 - Compilar y validar con SDK local; no se ejecutó compilación ni CI en la preparación documental.
 
 ## Construcción en Windows

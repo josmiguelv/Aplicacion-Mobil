@@ -8,4 +8,11 @@
 - Conserva flujo de pedidos, pagos y chat de rama de desarrollo. Usuario confirmó solución bidireccional de imágenes antes de esta rama.
 - Preflight, documentación y ficha comercial propuesta.
 
-Pendientes: SDK/build/lint y certificación física, identidad del titular, páginas legales y proceso real de eliminación, firma/Firebase, marca y aprobación de ficha. Sin despliegue ni publicación.
+### Actualización 03/12/2026
+- Arte original versionado; limpieza de recursos antiguos y optimización WebP.
+- Compatibilidad minSdk 24, versión visible en splash, categorías dinámicas, refresco pasivo de promociones acotado, WSS y polling adaptativo, límites de previews y limpieza de memoria por pedido.
+- Botón monto exacto conectado al handler; seguimiento WSS de pedidos confirmados.
+- FORM: referencia de entrega, agrupación de productos programados y orden de campos actualizado; validadores Java/JS admiten estructuras anteriores. Ver docs/FORM_OPERACION_VIGENTE.md.
+- Evidencia previa: build Debug limpio exitoso y 10 pruebas de preflight antes de los cambios recientes de FORM; APK 8.87 MiB observado entonces, no tamaño actual.
+
+Pendientes: build limpio y regresión de FORM recientes, observaciones opcionales, certificación física, advertencias de toolchain, identidad, páginas legales y eliminación real, firma/Firebase, 16 KiB y ficha. Sin publicación.

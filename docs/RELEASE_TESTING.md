@@ -24,3 +24,6 @@ Ejecutar con app de prueba autorizada, no con clientes reales ni transferencias 
 | Ficha Play | Capturas reales sin PII, textos aprobados, política y soporte vigentes |
 
 Confirmación del usuario previa: chat bidireccional de imágenes solucionado en versión de desarrollo; no equivale a certificación Release. No declarar pruebas ejecutadas sin evidencia.
+
+## Regresión posterior a 48b1a6e
+Ejecutar los ocho FORM de las cuatro modalidades, con efectivo exacto y superior al total, Yape y Plin habilitados, fecha original, referencia, 7/8/9 productos distintos, recuperación de formularios históricos, ACK e idempotencia. Verificar orden visual en TU VERSO y tiempos de seguimiento WSS. No se han ejecutado estas pruebas en la última revisión documental.

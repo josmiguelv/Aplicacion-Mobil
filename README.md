@@ -1,6 +1,6 @@
 # Pollos B3 — aplicación móvil Android
 
-Documentación vigente al 30/11/2026. Repositorio de Android únicamente: `josmiguelv/Aplicacion-Mobil`.
+Documentación vigente al 03/12/2026. Repositorio de Android únicamente: `josmiguelv/Aplicacion-Mobil`.
 
 ## Candidato de publicación Google Play
 Esta rama es `release/pollos-b3-playstore-v1`, separada de desarrollo. Consultar [guía de publicación](docs/PLAYSTORE_RELEASE.md), [firma](docs/SIGNING_GUIDE.md), [seguridad de datos](docs/DATA_SAFETY.md), [pruebas](docs/RELEASE_TESTING.md), [ficha comercial](docs/PLAYSTORE_LISTING.md) y [cambios](CHANGELOG.md). No es una versión certificada todavía. API 36, AGP 8.10.1, Gradle 8.11.1; release requiere firma, URLs legales públicas y OAuth Web Client ID. Usar `scripts/prepare-playstore.ps1`; no subir un build sin QA. 
@@ -52,10 +52,10 @@ Splash de 3 s nominal, progreso visual hasta 95% mientras carga y 100% al estar 
 - b3_wait_payment.webp
 - b3_payment_confirmed.webp
 
-Los cuatro WebP no se encontraron en Git al preparar Release; se conserva la marca existente como respaldo visual. Subir los originales aprobados antes de certificar el diseño final.
+Los cuatro WebP están versionados junto con el arte de modalidades. El splash muestra la versión instalada. Se eliminaron recursos gráficos obsoletos y se optimizaron las imágenes de recojo.
 
 ## Pruebas y CI
-Node 22. Elegir pruebas según el cambio; no ejecutar toda la lista por defecto.
+Node 22 o versión compatible (Node 24.20.0 utilizado en compilaciones locales). Elegir pruebas según el cambio; no ejecutar toda la lista por defecto.
 
 | Alcance | Validación focal |
 | --- | --- |
@@ -75,4 +75,7 @@ Verificar en dos celulares: Delivery/Recojo/reserva, aceptación/rechazo, expira
 Diagnóstico: B3OrderTrace, B3TrafficAudit, B3FormAudit y mensajes de consola sin PII. Conservar logs de etapas/tiempos, no cuerpos ni credenciales.
 
 ## Historial
-README_V11_INTEGRATION.md describe fases históricas; no usar como contrato actual. El historial Git conserva especificaciones anteriores. La documentación vigente y las pruebas actuales prevalecen sobre descripciones de demo antiguas. Ver también [AGENTS.md](AGENTS.md) para reglas de cambios y [docs/INTEGRADOR_API.md](docs/INTEGRADOR_API.md) para el contrato de integración. La actualización documental no certifica backend ni pruebas físicas.
+Las especificaciones de prototipo V11/V12 y los bloqueos de reserva del 26/11 se retiraron del árbol vigente; permanecen recuperables en Git. El historial Git conserva especificaciones anteriores. La documentación vigente y las pruebas actuales prevalecen sobre descripciones de demo antiguas. Ver también [AGENTS.md](AGENTS.md) para reglas de cambios y [docs/INTEGRADOR_API.md](docs/INTEGRADOR_API.md) para el contrato de integración. La actualización documental no certifica backend ni pruebas físicas.
+
+## Estado vigente de checkout y optimización
+Consultar [FORM y operación vigente](docs/FORM_OPERACION_VIGENTE.md). El orden de los ocho formularios cambió en 48b1a6e y requiere compilación limpia y regresión física. No se certifica por revisión documental. Las observaciones independientes de WebPollosB3 no están incorporadas.

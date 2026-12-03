@@ -1,15 +1,15 @@
 # Flujo de desarrollo — Pollos B3 Android
 
-Actualizado: 2026-11-27. Alcance **exclusivo**: `josmiguelv/Aplicacion-Mobil`.
+Actualizado: 2026-12-03. Alcance **exclusivo**: `josmiguelv/Aplicacion-Mobil`.
 
 ## Fuente de trabajo
-- Rama de integración revisada: `perf/b3-android-image-loading-isolated-20261127`. Comparada con `fix/b3-android-persist-selected-fulfillment-20261126`: 25 commits por delante, 0 por detrás, cuatro archivos modificados (al momento de la revisión).
+- Rama vigente: `release/pollos-b3-playstore-v1`; comprobar HEAD antes de editar.
 - Implementación actual: Android con WebView; **no** fusionar indiscriminadamente con la rama inicial Jetpack Compose.
 - Administrador Web y TU VERSO: **solo lectura**. No modificar código, datos, configuración, despliegues ni migraciones de esos proyectos.
-- El README y `README_V11_INTEGRATION.md` contienen secciones históricas V11/demo que pueden no describir todos los flujos actuales. Verificar cada afirmación contra el código y el contrato real antes de actualizarla o usarla para una liberación.
+- README, INTEGRADOR_API y FORM_OPERACION_VIGENTE son referencias actuales; los pilotos anteriores permanecen en Git.
 
 ## Ciclo corto y seguro
-1. `git fetch origin --prune`; `git switch perf/b3-android-image-loading-isolated-20261127`; `git pull --ff-only`; `git status --short`. No sobrescribir trabajo local.
+1. `git fetch origin --prune`; `git switch release/pollos-b3-playstore-v1`; `git pull --ff-only`; `git status --short`. No sobrescribir trabajo local.
 2. Crear rama Android específica para cada cambio desde la rama de integración vigente. No hacer force-push ni modificar `main` directamente.
 3. Inspeccionar únicamente los archivos afectados; registrar comportamiento previo, contrato API, estados persistidos y casos límite.
 4. Hacer cambios mínimos con pruebas de regresión; no sustituir flujos que ya funcionan.
@@ -25,7 +25,7 @@ node scripts/app-links-smoke.mjs
 node --test scripts/order-form-audit-focus.test.mjs
 .\gradlew.bat :app:assembleDebug
 ```
-Si alguna prueba no existe en la rama activa, documentar esa ausencia y no marcarla como aprobada. Requisitos de compilación documentados: JDK 17, Android SDK 35, Gradle 8.11.1, AGP 8.7.3. APK debug: `app/build/outputs/apk/debug/app-debug.apk`. Usar `B3_API_BASE` mediante `.env` local o parámetro de compilación; no incluir credenciales ni secretos en el APK.
+Si alguna prueba no existe en la rama activa, documentar esa ausencia y no marcarla como aprobada. Requisitos de compilación documentados: JDK 17, Android SDK 36, Gradle 8.11.1, AGP 8.10.1. APK debug: `app/build/outputs/apk/debug/app-debug.apk`. Origen fijo HTTPS del Integrador; no usar B3_API_BASE. Configurar OAuth público y firma según PLAYSTORE_RELEASE.md; nunca incluir secretos en Git.
 
 ## Matriz de regresión obligatoria
 | Área | Verificar |
