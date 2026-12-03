@@ -1,7 +1,7 @@
 name: Android release validation
 on:
   push:
-    branches: [release/pollos-b3-playstore-v1]
+    branches: [qa/pollos-b3-kotlin-compatibility]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,11 +27,13 @@ jobs:
           if (-not $sdk) { throw 'Hosted Android SDK missing' }
           $manager = Get-ChildItem (Join-Path $sdk 'cmdline-tools') -Filter sdkmanager.bat -Recurse | Select-Object -First 1
           if (-not $manager) { throw 'SDK manager missing' }
-          & $manager.FullName "platforms;android-36" "build-tools;36.0.0"
+          & $manager.FullName "platforms;android-36" "build-tools;36.0.0" "build-tools;37.0.0"
           if ($LASTEXITCODE -ne 0) { throw 'SDK installation failed' }
       - name: Debug preflight
         shell: pwsh
-        run: ./scripts/prepare-playstore.ps1
+        run: |
+          ./scripts/prepare-playstore.ps1 2>&1 | Tee-Object -FilePath qa-build.log
+          if (Select-String -Path qa-build.log -Pattern 'incompatible version of Kotlin|binary version of its metadata' -Quiet) { throw 'Kotlin metadata mismatch persists' }
       - uses: actions/upload-artifact@v5
         with:
           name: pollos-b3-debug-validation
@@ -62,7 +64,7 @@ jobs:
           if (-not $sdk) { throw 'Hosted Android SDK missing' }
           $manager = Get-ChildItem (Join-Path $sdk 'cmdline-tools') -Filter sdkmanager.bat -Recurse | Select-Object -First 1
           if (-not $manager) { throw 'SDK manager missing' }
-          & $manager.FullName "platforms;android-36" "build-tools;36.0.0"
+          & $manager.FullName "platforms;android-36" "build-tools;36.0.0" "build-tools;37.0.0"
           if ($LASTEXITCODE -ne 0) { throw 'SDK installation failed' }
       - name: Signed release preflight
         shell: pwsh
