@@ -258,7 +258,6 @@ function visibleVacancies(){return publishedVacancies}
 let selectedVacancyId=null;
 
 const storeAllowed=(s,m)=>!!s&&s.active!==false&&(m==='delivery'?s.delivery_enabled!==false:m==='pickup'?s.pickup_enabled!==false:s.dine_in_enabled===true);
-function availableStores(m){return shops.filter(s=>s.active!==false)}
 
 // Reception window is independent from the published service window.
 // Early reception still requires a real, successful agent availability check.
@@ -861,17 +860,6 @@ function warmAcceptedStoreQuote(entry,selected,address,district){
   pendingDeliveryQuote={key,quote};
   rememberPreApprovalQuote(entry,selected,address,district,quote);
  }catch{pendingDeliveryQuote=null}
-}
-async function acceptedStoreQuote(entry,selected,address,district){
- const existing=preApprovalQuoteFor(entry,selected,address,district);
- if(existing)return existing;
- const loc=deliveryLocation;
- const key=JSON.stringify([entry.interactionId,selected.id,publishedRevision,
-  deliveryAddressKey(address,district),loc?.latitude,loc?.longitude]);
- if(pendingDeliveryQuote?.key===key)return pendingDeliveryQuote.quote;
- const quote=acceptedCatalogQuote(selected,address,district);
- pendingDeliveryQuote={key,quote};
- return quote;
 }
 function currentCartSignature(){
  return JSON.stringify(publishedOrderItems().slice().sort((a,b)=>a.productId.localeCompare(b.productId)));
@@ -1843,28 +1831,6 @@ async function cancelPersonalCheckout(reason='CANCEL',skipConfirm=false){
  }
 }
 async function cancelApprovedForCartChange(){return cancelPersonalCheckout('MODIFY')}
-async function checkDeliveryBackendHealth(){
- if(deliveryHealthPending)return;
- if(!window.B3OrderAvailability?.checkConnection){
-  deliveryHealthMessage='Esta versión de la app no puede verificar la conexión al Administrador.';
-  render();return;
- }
- deliveryHealthPending=true;deliveryHealthMessage='';render();
- try{
-  const result=await window.B3OrderAvailability.checkConnection();
-  const status=Number(result.status);
-  deliveryHealthMessage=result.online?
-   'El Administrador está disponible y su base de datos respondió correctamente. Esto no confirma que TU VERSO tenga solicitudes habilitadas.':
-   result.liveOnline && status===503?
-   'El Administrador está encendido (GET /health/live: HTTP 200), pero su base de datos no está lista (GET /health/ready: HTTP 503). Verifica PostgreSQL del Administrador.':
-   result.liveOnline?
-   'El Administrador responde (GET /health/live: HTTP 200), pero su comprobación de disponibilidad falló (GET /health/ready: HTTP '+status+'). Revisa el backend.':
-   'El túnel no confirmó el servicio esperado (GET /health/ready: HTTP '+status+
-   '; GET /health/live: '+(result.liveStatus==null?'sin respuesta JSON':('HTTP '+result.liveStatus))+'). Comprueba que la URL y el puerto del Administrador sean correctos.';
- }catch{
-  deliveryHealthMessage='No pudimos contactar al Administrador. Comprueba la conexión de internet y que el túnel HTTPS siga activo.';
- }finally{deliveryHealthPending=false;render();}
-}
 async function resolveDelivery({silent=false,skipConfig=false}={}){
  if(st.scheduleMode==='reservation')requireImmediateOrderFlow();
  if(deliveryRequestPending)return false;
@@ -2896,7 +2862,7 @@ const menuCategories=['Todos','Pollos','Promociones','Combos','Bebidas'];
 const categoryMatches=(p,c)=>String(p.cat||'').trim().toLocaleLowerCase('es-PE')===c.toLocaleLowerCase('es-PE');
 const comboProducts=()=>products.filter(p=>categoryMatches(p,'Combos'));
 
-let promoHomeSince=0,promoNoticeTimer=null,promoNoticeBusy=false,promoNoticeShown=new Set(),promoNoticeItems=[],promoNoticeIndex=0,promoNoticeRotation=null,promoLastCheck=0;
+let promoHomeSince=0,promoNoticeBusy=false,promoNoticeShown=new Set(),promoNoticeItems=[],promoNoticeIndex=0,promoNoticeRotation=null;
 let promotionSyncAt=0,promotionSyncPromise=null;
 function promoHomeEligible(){return st.stage==='app'&&st.tab==='inicio'&&!fulfillmentModal&&!selectedHomeStore&&document.visibilityState==='visible'&&!root.querySelector('[role="dialog"],[aria-modal="true"]')}
 function promoVisibleNow(p,now=new Date()){
@@ -3800,9 +3766,6 @@ function isPaymentFormReady(){
  return st.mode==='delivery'&&st.quote?.quoteOrigin==='ANDROID_CATALOG_ACCEPTED'&&
   deliveryQuoteValid()&&paymentOptions().some(x=>x[0]===st.pay)&&
   ['yape','plin','card','cash'].includes(st.pay);
-}
-function brandedWaitIcon(kind='store'){
- return '<span style="position:relative;display:grid;place-items:center;width:100%;height:100%;border-radius:50%;background:radial-gradient(circle,#fff 45%,#fff1d3 100%);box-shadow:0 0 18px #ffba2340"><img src="images/pollosb3-header-logo.png" alt="" style="width:76%;height:76%;object-fit:contain"><span style="position:absolute;right:-5px;bottom:-3px;display:grid;place-items:center;width:27px;height:27px;border-radius:50%;background:#c8461b;color:white;box-shadow:0 3px 9px #c8461b44">'+ic(kind,15)+'</span></span>';
 }
 function b3PaymentArtwork(approved=false){
  const file=approved?'b3_payment_confirmed.webp':'b3_wait_payment.webp';
