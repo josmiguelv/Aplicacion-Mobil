@@ -243,6 +243,12 @@ let publishedOrderAcceptance={enabled:true,minutes:null};
 let publishedPaymentTimeEnabled=true;
 let publishedReminderCount=2;
 let receiptPreviewUrl='';
+let receiptPreviewInteractionId='';
+function releaseReceiptPreview(id){
+ if(!id||receiptPreviewInteractionId!==id)return;
+ if(receiptPreviewUrl)URL.revokeObjectURL(receiptPreviewUrl);
+ receiptPreviewUrl='';receiptPreviewInteractionId='';receiptFileSelected=false;receiptSelectedName='';
+}
 let receiptFileSelected=false;
 let receiptSelectedName='';
 let paymentFormBusy=false,paymentFormError='',paymentFormPhase='',paymentDecisionBusy=false,paymentDecisionTimer=null;
@@ -4032,6 +4038,7 @@ async function submitPaymentForm(){
    if(typeof uploaded.imageUrl!=='string'||!/^https:\/\/[^\s<>"']+\/api\/v1\/mobile\/payment-receipts\/images\/[0-9a-f-]{36}\?s=[0-9a-f]{64}$/i.test(uploaded.imageUrl))
     throw Error('El Administrador no devolvió una URL HTTPS válida del comprobante.');
    const prepareAt=performance.now();
+   releaseReceiptPreview(entry.interactionId);
    b3FlowTrace('FORM2_PREPARE_START');
    await api.preparePaymentConfirmation(api.readInteraction(),st.mode==='pickup'?pickupPaymentForm(uploaded.imageUrl):paymentConfirmationForm(uploaded.imageUrl));
    b3FlowTrace('FORM2_PREPARE_DONE',performance.now()-prepareAt);
@@ -4600,6 +4607,7 @@ function finishTerminalOrderCommunication(interactionId){
  // A terminal conversation cannot send its unsent image draft anymore.
  // Keep confirmed messages and previews, and leave other orders untouched.
  b3ChatImageDrafts.delete(interactionId);
+ releaseReceiptPreview(interactionId);
  try{localStorage.setItem('b3-terminal-chat-ids-v1',JSON.stringify([...b3TerminalChatIds]));}catch(error){console.warn('[B3] terminal persistence failed',error?.name);}
  const opening=b3WsOpeningRechecks.get(interactionId);
  if(opening!==undefined){clearTimeout(opening);b3WsOpeningRechecks.delete(interactionId)}
@@ -5831,6 +5839,7 @@ root.addEventListener('change',e=>{
  }
  receiptFileSelected=true;receiptSelectedName=String(file.name||'').slice(0,80);
  receiptPreviewUrl=URL.createObjectURL(file);
+ receiptPreviewInteractionId=window.B3OrderAvailability?.readInteraction?.()?.interactionId||'';
  // The native file input is recreated on rendering; the explicit filename
  // above remains visible and avoids the misleading "Sin archivo seleccionado".
  render();
