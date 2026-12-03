@@ -466,6 +466,7 @@ function paymentConfirmationForm(imageUrl=''){
  ];
  const scheduled=entry.orderForm?.title==='VALIDACIÓN DE RESERVA';
  if(scheduled){const date=entry.orderForm.fields.find(f=>f.variable==='Fecha')?.value;if(!date)throw Error('Falta la fecha original de la reserva.');fields.unshift({variable:'Fecha',value:date});}
+ fields.splice(scheduled?2:1,0,fields.splice(scheduled?5:4,1)[0]);
  if(st.pay==='cash'){const total=Math.round(orderTotal()*100),amount=Math.round(Number(st.cash)*100);if(!Number.isSafeInteger(amount)||amount<total)throw Error('Ingresa un monto igual o mayor al total.');fields.push({variable:'Paga con',value:cash(amount/100)},{variable:'Vuelto',value:cash((amount-total)/100)});return {type:'FORM',form:{title:scheduled?'PAGO DE RESERVA - EFECTIVO':'PAGO AL RECIBIR',subtitle:'Confirmar pedido con pago en efectivo',fields}};}
  if(fields.length>10||fields.some(f=>!f.value||f.value.length>500))throw Error('El formulario de pago requiere seis campos válidos');
  return {type:'FORM',form:{title:(scheduled?'PAGO DE RESERVA - ':'PAGO REALIZADO - ')+names[st.pay],
@@ -3901,7 +3902,7 @@ function recordVerifiedPaymentOrder(entry){
  // Payment FORM v2 includes the public order code as its first of six fields.
  // Validate the complete certified payload before indexing the local history.
  if(!Array.isArray(fields)||fields.length!==6||
-    fields.map(f=>f?.variable).join('|')!=='N.º de pedido|Pedido|Subtotal|Delivery|Dirección|Total'||
+    !['N.º de pedido|Pedido|Subtotal|Delivery|Dirección|Total','N.º de pedido|Dirección|Pedido|Subtotal|Delivery|Total'].includes(fields.map(f=>f?.variable).join('|'))||
     fields[0]?.value!==orderPublicCode(entry))return false;
  const amount=String(fields[5].value||'').match(/^S\/\s*(\d+(?:\.\d{1,2})?)$/);
  const total=amount?Number(amount[1]):NaN;

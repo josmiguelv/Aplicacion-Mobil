@@ -497,13 +497,15 @@
         throw Error('El FORM de recojo no cumple el contrato.');
       const labels=form.fields.map(x=>x?.variable).join('|');
       if(labels!=='Cliente|Celular|Productos|Subtotal|Tienda de recojo|Modalidad'&&
-         labels!=='Cliente|Celular|Productos|Subtotal|Tienda de recojo|Modalidad|Fecha y hora')
+         labels!=='Cliente|Celular|Productos|Subtotal|Tienda de recojo|Modalidad|Fecha y hora'&&
+         labels!=='Cliente|Celular|Tienda de recojo|Modalidad|Productos|Subtotal'&&
+         labels!=='Cliente|Celular|Tienda de recojo|Modalidad|Fecha y hora|Productos|Subtotal')
         throw Error('Las variables del FORM de recojo no coinciden.');
       if(form.fields.some(x=>!x||typeof x.value!=='string'||!x.value.trim()||
          x.value.length>500||typeof x.variable!=='string'||x.variable.length>80))
         throw Error('Campos inválidos del FORM de recojo.');
-      if(!['Retirar ahora','Recojo programado'].includes(form.fields[5].value)||
-         (form.fields.length===7)!==(form.fields[5].value==='Recojo programado'))
+      if(!['Retirar ahora','Recojo programado'].includes(form.fields.find(f=>f.variable==='Modalidad').value)||
+         (form.fields.length===7)!==(form.fields.find(f=>f.variable==='Modalidad').value==='Recojo programado'))
         throw Error('Modalidad de recojo inconsistente.');
       return {title:form.title,subtitle:form.subtitle,
         fields:form.fields.map(x=>({variable:x.variable,value:x.value}))};
@@ -1106,12 +1108,12 @@
       const scheduled=entry.orderForm.fields.some(x=>x.variable==='Fecha y hora');
       const expected=labels+(scheduled?'|Fecha y hora':'')+(isCash?'|Paga con|Vuelto':'');
       if(form?.type!=='FORM'||!ticket||!Array.isArray(ticket.fields)||
-         ticket.fields.map(x=>x?.variable).join('|')!==expected||
+         ![expected,'N.º de pedido|Tienda de recojo|Modalidad'+(scheduled?'|Fecha y hora':'')+'|Pedido|Subtotal|Total'+(isCash?'|Paga con|Vuelto':'')].includes(ticket.fields.map(x=>x?.variable).join('|'))||
          ticket.fields[0]?.value!=='B3-'+entry.interactionId.replace(/-/g,'').slice(0,12).toUpperCase()||
          ticket.fields.some(x=>typeof x.value!=='string'||!x.value.trim()||x.value.length>500)||
-         ticket.fields[3].value!==entry.orderForm.fields.find(x=>x.variable==='Tienda de recojo')?.value||
-         ticket.fields[4].value!==entry.orderForm.fields.find(x=>x.variable==='Modalidad')?.value||
-         (scheduled&&ticket.fields[6].value!==entry.orderForm.fields.find(x=>x.variable==='Fecha y hora')?.value)||
+         ticket.fields.find(x=>x.variable==='Tienda de recojo')?.value!==entry.orderForm.fields.find(x=>x.variable==='Tienda de recojo')?.value||
+         ticket.fields.find(x=>x.variable==='Modalidad')?.value!==entry.orderForm.fields.find(x=>x.variable==='Modalidad')?.value||
+         (scheduled&&ticket.fields.find(x=>x.variable==='Fecha y hora')?.value!==entry.orderForm.fields.find(x=>x.variable==='Fecha y hora')?.value)||
          (isCash?(ticket.imageUrl!==undefined||ticket.subtitle!=='Confirmar pago en efectivo al retirar'):
          (!/^PAGO RECOJO - (YAPE|PLIN|TARJETA)$/.test(title)||
           ticket.subtitle!=='Comprobante adjunto'||
@@ -1122,7 +1124,7 @@
     const scheduled=title.startsWith('PAGO DE RESERVA');
     const labels=(scheduled?'Fecha|':'')+'N.º de pedido|Pedido|Subtotal|Delivery|Dirección|Total'+(cash?'|Paga con|Vuelto':'');
     if(form?.type!=='FORM'||!ticket||!Array.isArray(ticket.fields)||
-       ticket.fields.map(x=>x?.variable).join('|')!==labels||
+       ![labels,(scheduled?'Fecha|':'')+'N.º de pedido|Dirección|Pedido|Subtotal|Delivery|Total'+(cash?'|Paga con|Vuelto':'')].includes(ticket.fields.map(x=>x?.variable).join('|'))||
        ticket.fields[scheduled?1:0]?.value!=='B3-'+entry.interactionId.replace(/-/g,'').slice(0,12).toUpperCase()||
        ticket.fields.some(x=>typeof x.value!=='string'||!x.value.trim()||x.value.length>500)||
        (cash?(ticket.imageUrl!==undefined||ticket.subtitle!=='Confirmar pedido con pago en efectivo'):

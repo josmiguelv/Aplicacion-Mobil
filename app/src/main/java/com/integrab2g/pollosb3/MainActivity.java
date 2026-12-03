@@ -59,6 +59,36 @@ import java.util.concurrent.Executors;
 
 /** Android V10: navigation and optional foreground GPS for delivery. No background tracking. */
 public class MainActivity extends Activity {
+    // Validate both historical and current presentation order without altering the transmitted payload.
+    private static JSONArray canonicalFormValidationFields(JSONArray fields) {
+        if(fields==null)return null;
+        String[][] pairs={
+            {"Cliente|Celular|Tienda de recojo|Modalidad|Productos|Subtotal","Cliente|Celular|Productos|Subtotal|Tienda de recojo|Modalidad"},
+            {"Cliente|Celular|Tienda de recojo|Modalidad|Fecha y hora|Productos|Subtotal","Cliente|Celular|Productos|Subtotal|Tienda de recojo|Modalidad|Fecha y hora"},
+            {"N.º de pedido|Tienda de recojo|Modalidad|Pedido|Subtotal|Total","N.º de pedido|Pedido|Subtotal|Tienda de recojo|Modalidad|Total"},
+            {"N.º de pedido|Tienda de recojo|Modalidad|Fecha y hora|Pedido|Subtotal|Total","N.º de pedido|Pedido|Subtotal|Tienda de recojo|Modalidad|Total|Fecha y hora"},
+            {"N.º de pedido|Dirección|Pedido|Subtotal|Delivery|Total","N.º de pedido|Pedido|Subtotal|Delivery|Dirección|Total"},
+            {"Fecha|N.º de pedido|Dirección|Pedido|Subtotal|Delivery|Total","Fecha|N.º de pedido|Pedido|Subtotal|Delivery|Dirección|Total"}
+        };
+        java.util.Map<String,JSONObject> byName=new java.util.HashMap<>();
+        StringBuilder labels=new StringBuilder();
+        for(int i=0;i<fields.length();i++){
+            JSONObject f=fields.optJSONObject(i); if(f==null)return fields;
+            String name=f.optString("variable","");
+            if(byName.put(name,f)!=null)return fields;
+            if(i>0)labels.append("|"); labels.append(name);
+        }
+        String actual=labels.toString();
+        for(String[] pair:pairs){
+            String suffix=actual.endsWith("|Paga con|Vuelto")?"|Paga con|Vuelto":"";
+            if(!actual.equals(pair[0]+suffix))continue;
+            JSONArray canonical=new JSONArray();
+            for(String name:(pair[1]+suffix).split("\\|"))canonical.put(byName.get(name));
+            return canonical;
+        }
+        return fields;
+    }
+
     private static final int LOCATION_REQUEST = 41;
     private static final int NOTIFICATION_REQUEST = 42;
     private static final int PERSONAL_NOTIFICATION_REQUEST = 43;
@@ -1051,6 +1081,8 @@ public class MainActivity extends Activity {
                             throw new IllegalArgumentException("Invalid payment FORM identifiers");
                         JSONObject form=payload.optJSONObject("form");
                         JSONArray fields=form==null?null:form.optJSONArray("fields");
+                        fields=canonicalFormValidationFields(fields);
+
                         boolean scheduledPayment=form!=null&&form.optString("title","").startsWith("PAGO DE RESERVA - ");
                         String[] required=scheduledPayment?new String[]{"Fecha","N.º de pedido","Pedido","Subtotal","Delivery","Dirección","Total"}:new String[]{"N.º de pedido","Pedido","Subtotal","Delivery","Dirección","Total"};
                         if(form==null||form.length()!=4||
@@ -1118,6 +1150,8 @@ public class MainActivity extends Activity {
                         // Reject all legacy text or other message types at the native boundary.
                         JSONObject form = payload.optJSONObject("form");
                         JSONArray fields = form == null ? null : form.optJSONArray("fields");
+                        fields=canonicalFormValidationFields(fields);
+
                         boolean scheduledOrder = form!=null&&"VALIDACIÓN DE RESERVA".equals(form.optString("title",""));
                         boolean pickupApproval=form!=null&&"VALIDACIÓN DE RECOJO".equals(form.optString("title",""));
                         boolean pickupPayment=form!=null&&form.optString("title","").matches("PAGO RECOJO - (EFECTIVO|YAPE|PLIN|TARJETA)");

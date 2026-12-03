@@ -53,6 +53,7 @@
    {variable:'Modalidad',value:input.when==='now'?'Retirar ahora':'Recojo programado'}
   ];
   if(input.when==='scheduled')fields.push({variable:'Fecha y hora',value:exactDateTime(input.dateTime)});
+  fields.splice(2,0,...fields.splice(4));
   if(fields.some(x=>!safe(x.value)))throw Error('El detalle excede el máximo del FORM');
   return {type:'FORM',form:{title:'VALIDACIÓN DE RECOJO',subtitle:'Confirmar disponibilidad de productos para retiro en tienda',fields}};
  }
@@ -68,6 +69,8 @@
    {variable:'Total',value:money(total)}
   ];
   if(input.when==='scheduled')fields.push({variable:'Fecha y hora',value:exactDateTime(input.dateTime)});
+  fields.splice(1,0,...fields.splice(3,2));
+  if(input.when==='scheduled')fields.splice(3,0,fields.pop());
   const names={yape:'YAPE',plin:'PLIN',card:'TARJETA'};
   if(input.method==='cash'){
    const amount=Math.round(Number(input.cashAmount)*100),due=Math.round(total*100);
