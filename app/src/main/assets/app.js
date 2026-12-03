@@ -4566,7 +4566,14 @@ async function sendChatImageDraft(){
   const result=await window.B3OrderAvailability.sendCustomerChatImage(entry,draft.url.split(',')[1],draft.key);
   // Keep the confirmed thumbnail for this process only; never persist the signed capability or full image in localStorage.
   b3ChatImagePreviews.set(draft.key,draft.url);
-  while(b3ChatImagePreviews.size>8)b3ChatImagePreviews.delete(b3ChatImagePreviews.keys().next().value);
+  // Bound retained base64 previews by size as well as count; preserve the newest image.
+  let previewChars=0;
+  for(const url of b3ChatImagePreviews.values())previewChars+=url.length;
+  while(b3ChatImagePreviews.size>1&&(b3ChatImagePreviews.size>8||previewChars>12*1024*1024)){
+   const oldest=b3ChatImagePreviews.keys().next().value;
+   previewChars-=b3ChatImagePreviews.get(oldest).length;
+   b3ChatImagePreviews.delete(oldest);
+  }
   saveConfirmedChatMessage(id,{id:draft.key,text:'📷 Imagen enviada',at:Date.now(),messageId:result.messageId});
   b3ChatImageDrafts.delete(id);
  }catch(e){draft.failed=true;if(error?.isConnected)error.textContent='No se confirmó el envío. Reintenta la misma imagen sin duplicarla.';}
