@@ -2875,7 +2875,7 @@ const categoryMatches=(p,c)=>String(p.cat||'').trim().toLocaleLowerCase('es-PE')
 const comboProducts=()=>products.filter(p=>categoryMatches(p,'Combos'));
 
 let promoHomeSince=0,promoNoticeBusy=false,promoNoticeShown=new Set(),promoNoticeItems=[],promoNoticeIndex=0,promoNoticeRotation=null;
-let promotionSyncAt=0,promotionSyncPromise=null;
+let promotionSyncAt=0,promotionSyncPromise=null,promotionSyncOk=false;
 function promoHomeEligible(){return st.stage==='app'&&st.tab==='inicio'&&!fulfillmentModal&&!selectedHomeStore&&document.visibilityState==='visible'&&!root.querySelector('[role="dialog"],[aria-modal="true"]')}
 function promoVisibleNow(p,now=new Date()){
  if(p.active===false)return false;
@@ -2941,18 +2941,25 @@ function showPromoNotice(items){
 async function syncPromotionCatalog({force=false}={}){
  if(!API_BASE||document.visibilityState!=='visible')return false;
  if(promotionSyncPromise)return promotionSyncPromise;
- if(!force&&Date.now()-promotionSyncAt<30000)return true;
+ if(!force&&Date.now()-promotionSyncAt<30000)return promotionSyncOk;
  promotionSyncAt=Date.now();
+ promotionSyncOk=false;
  promotionSyncPromise=(async()=>{
   try{
    // One published snapshot feeds both the popup and the catalog.
    // Do not use fetchConfig here: it also resets delivery availability on revision changes.
-   const response=await fetch(API_BASE+'/api/v1/mobile/config?appId='+encodeURIComponent(APP_ID),{cache:'no-store'});
-   if(!response.ok)return false;
-   const c=await response.json();
+   const controller=new AbortController();
+   const timeout=setTimeout(()=>controller.abort(),15000);
+   let c;
+   try{
+    const response=await fetch(API_BASE+'/api/v1/mobile/config?appId='+encodeURIComponent(APP_ID),{cache:'no-store',signal:controller.signal});
+    if(!response.ok)return false;
+    c=await response.json();
+   }finally{clearTimeout(timeout)}
    if(!c.ready||!Array.isArray(c.promotions))return false;
    // Refresh promotion schedules only. Keep the catalog, prices and images untouched.
    publishedPromotions=c.promotions.filter(p=>p&&typeof p.title==='string'&&p.title.trim());
+   promotionSyncOk=true;
    if(st.stage==='app'&&(st.tab==='inicio'||st.tab==='carta'))render();
    return true;
   }catch{return false}
