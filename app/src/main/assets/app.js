@@ -1059,6 +1059,10 @@ window.addEventListener('b3-order-status-event',event=>{
    },220));
   }
  }
+ const trackedOrder=visibleLiveOrder();
+ if(trackedOrder?.interactionId===payload.interactionId&&!showingChat&&!eligibleBackground){
+  if(!trackingPollBusy)scheduleLiveTracking(1500);
+ }
  const entry=window.B3OrderAvailability?.readInteraction?.();
  if(!entry?.interactionId||payload.interactionId!==entry.interactionId||
     !['PENDING','ACCEPTED'].includes(entry.status))return;
@@ -1156,14 +1160,18 @@ function syncOrderSocket(entry){
    ['DELIVERED','CANCELLED'].includes(o.status));
  const awaitingPaymentDecision=ongoingAcceptedConversation&&
   entry.paymentConfirmation?.status==='SENT';
+ const trackedOrder=visibleLiveOrder();
+ const tracked=trackedOrder?.interactionId?window.B3OrderAvailability?.readOrderInteraction?.(trackedOrder.interactionId):null;
+ const trackedEligible=tracked?.interactionId&&tracked.status==='ACCEPTED'&&tracked.agentDecision==='ACCEPTED'&&
+  !['CLOSED','RESOLVED'].includes(tracked.operationalConversationStatus)&&!b3ChatClosedByServer.has(tracked.interactionId);
  const selected=awaitingFirstDecision||ongoingAcceptedConversation?
-  entry:openedEligible?opened:entry;
+  entry:openedEligible?opened:trackedEligible?tracked:entry;
  const eligible=selected?.interactionId&&selected?.idempotencyKey&&
   selected?.body?.appId&&selected?.body?.storeId&&
   !b3TerminalChatIds.has(selected.interactionId)&&
   !window.B3OrderAvailability?.isCommunicationCloseConfirmed?.(selected.interactionId)&&
   ['PENDING','ACCEPTED'].includes(selected.status)&&
-  (openedEligible||ongoingAcceptedConversation||
+  (openedEligible||ongoingAcceptedConversation||trackedEligible&&selected===tracked||
    selected.agentDecision!=='ACCEPTED'&&selected.agentDecision!=='REJECTED');
  const identity=eligible?[selected.interactionId,selected.idempotencyKey,selected.body.storeId].join(':'):'';
  if(identity===b3OrderSocketSubscription)return;
