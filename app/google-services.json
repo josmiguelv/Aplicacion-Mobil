@@ -12,7 +12,20 @@
           "package_name": "com.integrab2g.pollosb3"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "794622772783-0se8qhhl04sa2pjjpus494ucfqm6c4id.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.integrab2g.pollosb3",
+            "certificate_hash": "01fa48ccb62877dca06e29183d0ffe7ed663722f"
+          }
+        },
+        {
+          "client_id": "794622772783-tcrup37an4cg7spjarqpobvm1mdj4cnq.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyANYFBLsLkrajfCWQgfTW1ehbv5jSJ64GU"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "794622772783-tcrup37an4cg7spjarqpobvm1mdj4cnq.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
