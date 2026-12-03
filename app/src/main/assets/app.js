@@ -47,10 +47,10 @@ function hasDeliveryDestination(address,district){
 }
 function geocodeDeliveryDestination(address,district){
  if(!window.AndroidBridge?.geocodeDeliveryAddress)
-  return Promise.reject(Error('No es posible ubicar esta dirección en esta versión. Actualiza la app o usa GPS en el punto de entrega.'));
+  return Promise.reject(Error('No es posible ubicar esta dirección en esta versión. Actualiza la app o usa tu ubicación actual en el punto de entrega.'));
  const token=String(++deliveryGeocodeSequence);
  return new Promise((resolve,reject)=>{
-  const timer=setTimeout(()=>{if(deliveryGeocodeTask?.token===token){deliveryGeocodeTask=null;reject(Error('No se pudo ubicar la dirección. Verifica la calle y usa GPS si estás en el destino.'))}},12000);
+  const timer=setTimeout(()=>{if(deliveryGeocodeTask?.token===token){deliveryGeocodeTask=null;reject(Error('No se pudo ubicar la dirección. Verifica la calle y usa tu ubicación actual si estás en el destino.'))}},12000);
   deliveryGeocodeTask={token,resolve:value=>{clearTimeout(timer);deliveryGeocodeTask=null;resolve(value)},reject:error=>{clearTimeout(timer);deliveryGeocodeTask=null;reject(Error(error))}};
   try{window.AndroidBridge.geocodeDeliveryAddress(JSON.stringify({token,address,district}))}
   catch(e){clearTimeout(timer);deliveryGeocodeTask=null;reject(Error('No se pudo iniciar la localización de la dirección.'))}
@@ -60,7 +60,7 @@ window.b3DeliveryAddressGeocoded=(token,latitude,longitude,error)=>{
  const task=deliveryGeocodeTask;
  if(!task||task.token!==String(token))return;
  if(error||!Number.isFinite(latitude)||!Number.isFinite(longitude)){
-  task.reject(error||'La dirección no tiene coordenadas verificables. Utiliza GPS en el destino.');
+  task.reject(error||'La dirección no tiene coordenadas verificables. Utiliza tu ubicación actual en el destino.');
   return;
  }
  task.resolve({latitude,longitude,source:'address'});
@@ -567,7 +567,7 @@ function eligibleDeliveryCandidates(destination,storeList=shops){
  if(destination?.latitude==null||destination?.longitude==null||
     !Number.isFinite(latitude)||!Number.isFinite(longitude)||
     latitude<-90||latitude>90||longitude<-180||longitude>180)
-  throw Error('No se pudo verificar la ubicación de entrega. Comprueba la dirección o usa GPS.');
+  throw Error('No se pudo verificar la ubicación de entrega. Comprueba la dirección o usa tu ubicación actual.');
  if(!st.configReady)throw Error('Primero necesitamos consultar los locales y tarifas publicadas.');
  // Availability is different from being administratively active. In particular,
  // delivery_enabled:true does not override today's published closed hours.
@@ -1939,7 +1939,7 @@ window.b3DeliveryGpsAddress=(token,street,district,hasNumber,error)=>{
  if(!deliveryGpsPending||String(token)!==deliveryGpsToken)return;
  deliveryGpsPending=false;
  if(error||!String(street||'').trim()){
-  deliveryGpsMessage='No se pudo identificar la calle automáticamente. Completa calle, número y distrito; puedes conservar las coordenadas GPS como punto de entrega.';
+  deliveryGpsMessage='No se pudo identificar la calle automáticamente. Completa calle, número y distrito; puedes conservar tu ubicación actual como punto de entrega.';
  }else{
   st.profile.address=String(street).trim();
   // A GPS result without a verified administrative district requires manual confirmation.
@@ -1964,7 +1964,7 @@ function showLocationSettingsPrompt(code){
   'La ubicación del teléfono está apagada. Para ver las sedes cercanas, actívala en Ajustes de Android.':
   code==='LOCATION_PRECISION_REQUIRED'?
    'Android permite una ubicación aproximada, pero no hay un proveedor disponible. Puedes habilitar la ubicación precisa de Pollos B3 o escribir tu dirección.':
-   'Pollos B3 no tiene permiso para usar la ubicación. Puedes activarlo en los permisos de la aplicación o continuar sin GPS.';
+   'Pollos B3 no tiene permiso para usar la ubicación. Puedes activarlo en los permisos de la aplicación o continuar sin usar mi ubicación.';
  const layer=document.createElement('div');
  layer.className='b3-location-permission-layer';
  layer.innerHTML='<div class="b3-location-permission-backdrop"></div>'+
@@ -1974,7 +1974,7 @@ function showLocationSettingsPrompt(code){
   '<p>'+esc(prompt)+'</p>'+
   '<button type="button" class="primary full" data-location-settings="1">'+
    (permissions?'Abrir permisos de Pollos B3':'Abrir ajustes de ubicación')+'</button>'+
-  '<button type="button" class="outline full" data-location-later="1">Ahora no, continuar sin GPS</button>'+
+  '<button type="button" class="outline full" data-location-later="1">Ahora no, continuar sin usar mi ubicación</button>'+
   '</section>';
  layer.addEventListener('click',event=>{
   const settings=event.target.closest('[data-location-settings]');
@@ -2027,7 +2027,7 @@ window.b3NativeLocation=(lat,lng,error)=>{
    }catch(e){window.b3DeliveryGpsAddress(token,'','',false,'Servicio no disponible')}
   }else{
    deliveryGpsPending=false;
-   deliveryGpsMessage='GPS recibido. Esta versión no identifica la calle: complétala manualmente antes de continuar.';
+   deliveryGpsMessage='Ubicación encontrada. Completa la calle manualmente antes de continuar.';
   }
   save();render();return;
  }
@@ -2461,8 +2461,8 @@ function fulfillmentOverlay(){
  </div>`;
  const deliveryPanel=`<div class="b3-modal-fields">
    ${savedAddresses().length?`<div class="b3-modal-saved"><h3>Mis direcciones guardadas</h3>${savedAddressesHtml(true)}</div>`:''}
-   <button type="button" class="outline full" data-gps="1">${ic('pin',18)} Usar mi ubicación actual como destino</button>
-   <p class="smallprint">${hasDeliveryDestination(st.profile.address,st.profile.district)&&deliveryLocation.source==='gps'?'GPS seleccionado como destino. Revisa calle y número.':'Puedes usar GPS para completar la dirección o ingresarla manualmente.'}</p>
+   <button type="button" class="primary full" style="background:#e60019;color:#fff;border:1px solid #e60019;font-weight:800;min-height:56px" data-gps="1">${ic('pin',18)} Usar mi ubicación actual</button>
+   <p class="smallprint">${hasDeliveryDestination(st.profile.address,st.profile.district)&&deliveryLocation.source==='gps'?'Ubicación seleccionada. Revisa calle y número.':'Puedes usar tu ubicación actual o ingresar la dirección manualmente.'}</p>
    ${deliveryGpsMessage?`<div class="notice" role="status">${esc(deliveryGpsMessage)}</div>`:''}
    <label>Dirección completa<input id="address" autocomplete="street-address" placeholder="Calle, avenida, número e interior" value="${esc(st.profile.address)}"></label>
    <label>Distrito<input id="district" placeholder="Distrito de entrega" value="${esc(st.profile.district||'')}"></label>
@@ -3406,7 +3406,7 @@ function reservationPicker(){
   (st.mode==='delivery'?
    '<div class="summary-card"><b>Dirección de entrega</b><p>'+
      esc([st.profile.address,st.profile.district].filter(Boolean).join(', ')||'Todavía no indicada')+
-   '</p><button type="button" class="outline full" data-gps="1" '+(deliveryGpsPending?'disabled':'')+'>'+ic('pin',18)+' Usar mi ubicación actual</button>'+(deliveryGpsMessage?'<p class="smallprint">'+esc(deliveryGpsMessage)+'</p>':'')+'<button type="button" class="outline full" data-reservation-address="1">'+
+   '</p><button type="button" class="primary full" style="background:#e60019;color:#fff;border:1px solid #e60019;font-weight:800;min-height:56px" data-gps="1" '+(deliveryGpsPending?'disabled':'')+'>'+ic('pin',18)+' Usar mi ubicación actual</button>'+(deliveryGpsMessage?'<p class="smallprint">'+esc(deliveryGpsMessage)+'</p>':'')+'<button type="button" class="outline full" data-reservation-address="1">'+
    (reservationAddressEditing?'Ocultar edición':'Editar dirección')+'</button>'+
    (reservationAddressEditing?
     '<label>Dirección<input id="b3-reservation-address" value="'+esc(st.profile.address)+'"></label>'+
@@ -5003,10 +5003,10 @@ function deliveryStepDescription(){
 function address(){return `<div class="page form b3-address-page">${heading('Dirección de Delivery','choice')}
  <p class="sub">Elige una dirección guardada o escribe una nueva. Puedes usarla solo para este pedido.</p>
  ${savedAddresses().length?'<div class="b3-modal-saved"><h3>Mis direcciones</h3>'+savedAddressesHtml(true)+'</div>':''}
- <button type="button" class="outline full" data-gps="1">${ic('pin',18)} Usar mi ubicación actual como destino</button>
- <p class="smallprint">El GPS intentará completar calle y distrito. Revisa siempre el número de puerta. La distancia es aproximada en línea recta.</p>
+ <button type="button" class="primary full" style="background:#e60019;color:#fff;border:1px solid #e60019;font-weight:800;min-height:56px" data-gps="1">${ic('pin',18)} Usar mi ubicación actual</button>
+ <p class="smallprint">Completaremos la dirección cuando sea posible. Revisa el número de puerta y el distrito. La distancia es aproximada en línea recta.</p>
  ${deliveryGpsMessage?`<div class="notice" role="status">${esc(deliveryGpsMessage)}</div>`:''}
- ${hasDeliveryDestination(st.profile.address,st.profile.district)&&deliveryLocation.source==='gps'?'<div class="notice">Ubicación GPS seleccionada para esta dirección.</div>':''}
+ ${hasDeliveryDestination(st.profile.address,st.profile.district)&&deliveryLocation.source==='gps'?'<div class="notice">Ubicación seleccionada para esta dirección.</div>':''}
  <label>Dirección completa<input id="address" maxlength="180" autocomplete="street-address" placeholder="Calle, avenida y número" value="${esc(st.profile.address||'')}"></label>
  <label>Distrito<input id="district" maxlength="80" value="${esc(st.profile.district||'')}"></label>
  
@@ -5094,7 +5094,7 @@ function privacyScreen(){
  <section class="b3-privacy-section"><h3>¿Qué datos utiliza la app?</h3><p>Los datos que ingreses voluntariamente en Mi perfil y durante la preparación de pedidos: nombre, apellidos, celular, correo, fecha de nacimiento opcional, direcciones y referencias de entrega. También se conservan el carrito y los registros locales de pedidos en este dispositivo.</p><p>No es necesario registrarse para explorar la carta.</p></section>
  <section class="b3-privacy-section"><h3>¿Para qué se usan?</h3><p>Para completar formularios con mayor facilidad, elegir direcciones y preparar pedidos. Al solicitar un pedido, los datos que confirmes pueden enviarse al servidor para gestionar la disponibilidad, la atención y el pago. Guardar el perfil o una dirección no equivale a enviar un pedido.</p></section>
  <section class="b3-privacy-section"><h3>Almacenamiento y servicios externos</h3><p>Los datos del perfil, las direcciones guardadas y tus preferencias se almacenan localmente en la aplicación mediante el almacenamiento del dispositivo. Los datos locales no se cifran de forma independiente dentro de ese almacenamiento. Si inicias sesión con Google, se utiliza Firebase Authentication para verificar la identidad; esto no sincroniza automáticamente los pedidos ni las direcciones.</p><p>Al consultar el catálogo o solicitar una cotización de Delivery, la aplicación puede comunicarse con el servidor de Pollos B3. La dirección de entrega introducida para cotizar puede enviarse al servidor y utilizarse para consultar rutas. Las consultas no se realizan simplemente por guardar una dirección.</p></section>
- <section class="b3-privacy-section"><h3>Ubicación y permisos</h3><p>La ubicación GPS es opcional. Se solicita permiso cuando eliges utilizar tu ubicación; puedes rechazarlo y escribir la dirección manualmente. Podrás administrar los permisos desde los ajustes de Android.</p></section>
+ <section class="b3-privacy-section"><h3>Ubicación y permisos</h3><p>Compartir tu ubicación es opcional. Se solicita permiso cuando eliges utilizar tu ubicación; puedes rechazarlo y escribir la dirección manualmente. Podrás administrar los permisos desde los ajustes de Android.</p></section>
  <section class="b3-privacy-section"><h3>Publicidad y comunicaciones</h3><p>El consentimiento para ofertas y novedades es opcional y está desactivado por defecto. Puedes cambiarlo desde Mi perfil. Las notificaciones promocionales de la app requieren tu consentimiento y el permiso de Android. Las notificaciones de pedidos son independientes de las ofertas.</p><button class="b3-privacy-secondary" data-screen="profile">Administrar consentimiento ${ic('chev',15)}</button></section>
  <section class="b3-privacy-section"><h3>Tus derechos</h3><p>En Perú, la Ley N.° 29733 reconoce derechos relacionados con el tratamiento de datos personales, incluidos acceso, rectificación, cancelación y oposición, conforme a la normativa aplicable.</p><p>Consulta la política oficial y los canales de atención para ejercer tus derechos. Esta pantalla informativa no sustituye la política.</p>${window.AndroidBridge?.hasLegalPage?.('privacy')?'<button class="b3-privacy-secondary" data-privacy-policy="1">Política de privacidad oficial '+ic('chev',15)+'</button>':'<p>Política oficial pendiente de configuración.</p>'}<button class="b3-privacy-secondary" data-privacy-law="1">Consultar normativa peruana ${ic('chev',15)}</button></section>
  <section class="b3-privacy-delete"><h3>Mis datos en este teléfono</h3><p>${saved===1?'1 dirección guardada':saved+' direcciones guardadas'} · Perfil y preferencias de esta instalación.</p><p>Si borras los datos locales, desaparecerán del dispositivo el perfil, las direcciones, el carrito, los registros locales de pedidos y las preferencias guardadas. No solicita eliminar información que pudiera existir en sistemas externos.</p><button class="outline full" data-privacy-clear="1">Borrar mis datos locales</button></section>
@@ -5529,7 +5529,7 @@ if(b.hasAttribute('data-modal-save-delivery')){
  save();if(st.scheduleMode==='reservation'){screen('reservationPicker');return}if(st.mode==='delivery')void resolveDelivery();else render();return;
 }
 if(b.dataset.modalPickstore){void confirmStore('pickup',b.dataset.modalPickstore);return;}
-if(b.hasAttribute('data-gps')){locationPromptDismissed=false;deliveryGpsRequested=fulfillmentModal==='delivery'||st.stage==='deliveryAddress'||(st.stage==='reservationPicker'&&st.mode==='delivery');if(window.AndroidBridge?.requestLocation)window.AndroidBridge.requestLocation();else if(navigator.geolocation)navigator.geolocation.getCurrentPosition(p=>window.b3NativeLocation(p.coords.latitude,p.coords.longitude,null),()=>window.b3NativeLocation(null,null,'Permiso denegado o GPS desactivado'),{enableHighAccuracy:true,timeout:12000});else {deliveryGpsRequested=false;toast('GPS no disponible. Ingresa la dirección manualmente.')}return}if(b.hasAttribute('data-pickup-origin-save')){st.pickupOrigin=v('pickup-origin');st.coords=null;save();render();return}if(b.hasAttribute('data-clearsearch')){st.search='';render();return}if(b.hasAttribute('data-checkout-return')){returnToPersonalCheckout();return}
+if(b.hasAttribute('data-gps')){locationPromptDismissed=false;deliveryGpsRequested=fulfillmentModal==='delivery'||st.stage==='deliveryAddress'||(st.stage==='reservationPicker'&&st.mode==='delivery');if(window.AndroidBridge?.requestLocation)window.AndroidBridge.requestLocation();else if(navigator.geolocation)navigator.geolocation.getCurrentPosition(p=>window.b3NativeLocation(p.coords.latitude,p.coords.longitude,null),()=>window.b3NativeLocation(null,null,'Permiso denegado o ubicación desactivada'),{enableHighAccuracy:true,timeout:12000});else {deliveryGpsRequested=false;toast('Ubicación no disponible. Ingresa la dirección manualmente.')}return}if(b.hasAttribute('data-pickup-origin-save')){st.pickupOrigin=v('pickup-origin');st.coords=null;save();render();return}if(b.hasAttribute('data-clearsearch')){st.search='';render();return}if(b.hasAttribute('data-checkout-return')){returnToPersonalCheckout();return}
 if(b.hasAttribute('data-checkout-leave')){nav('inicio');return}
 if(b.hasAttribute('data-rejected-new-catalog')){
  if(window.B3OrderAvailability?.readInteraction?.()?.status!=='REJECTED')return;
@@ -5899,7 +5899,7 @@ root.addEventListener('input',e=>{if(e.target.id==='address'||e.target.id==='dis
  if(correctingGpsDistrict){
   st.profile.district=e.target.value.trim();
   deliveryLocation.key=deliveryAddressKey(st.profile.address,st.profile.district);
-  deliveryGpsMessage='Distrito corregido. Conservamos el punto GPS elegido para esta misma dirección.';
+  deliveryGpsMessage='Distrito corregido. Conservamos la ubicación elegida para esta misma dirección.';
  }else{
   deliveryLocation=null;invalidateDeliverySelection();
   deliveryGpsMessage='Dirección editada: se volverá a verificar su ubicación antes de calcular el reparto.';
