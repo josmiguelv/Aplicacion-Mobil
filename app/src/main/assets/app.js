@@ -925,7 +925,7 @@ function restoreAcceptedOrderSnapshot(snapshot){
   st.profile.reference=String(snapshot.customer.reference||'');
   st.orderContactDraft={first:String(snapshot.customer.firstName||''),
    last:String(snapshot.customer.lastName||''),phone:String(snapshot.customer.phone||''),
-   doc:String(st.orderContactDraft?.doc||'')};
+   email:String(snapshot.customer.email||'')};
   st.deliveryContactConfirmed=true;
  }
 }
@@ -938,7 +938,7 @@ function currentDeliveryOrderContact(){
  if(!st.orderContactDraft){
   const p=st.profile||{};
   st.orderContactDraft={first:String(p.first||''),last:String(p.last||''),
-   phone:String(p.phone||''),doc:String(p.doc||'')};
+   phone:String(p.phone||''),email:String(p.email||'')};
  }
  return st.orderContactDraft;
 }
@@ -952,7 +952,7 @@ function deliveryContactReady(){
 function deliveryReviewKey(){
  const c=currentDeliveryOrderContact();
  return JSON.stringify([st.profile.address,st.profile.district,st.profile.reference,
-  c.first,c.last,c.phone,c.doc,st.scheduleMode,st.reservationAt,st.cart.map(i=>[i.id,i.qty])]);
+  c.first,c.last,c.phone,c.email,st.scheduleMode,st.reservationAt,st.cart.map(i=>[i.id,i.qty])]);
 }
 function internationalMobile(value){
  const raw=String(value||'').trim().replace(/[\s().-]/g,'');
@@ -962,7 +962,7 @@ function internationalMobile(value){
 function deliveryRequestCustomer(address,district){
  if(!deliveryContactReady())throw Error('Confirma nombres, apellidos y celular para este pedido.');
  const person=st.orderContactDraft;
- return {firstName:person.first.trim(),lastName:person.last.trim(),phone:internationalMobile(person.phone),
+ return {firstName:person.first.trim(),lastName:person.last.trim(),phone:internationalMobile(person.phone),...(person.email?{email:person.email}:{}),
   address:String(address||'').trim(),district:String(district||'').trim(),
   reference:String(st.profile.reference||'').trim(),mode:'delivery'};
 }
@@ -3053,7 +3053,7 @@ function home(){
 
   </div>`;
 }
-function card(p,index=-1){const inactive=promotionOutsideSchedule(p),blocked=promotionNotPurchasable(p);return `<article class="item" style="${inactive?'filter:grayscale(1);opacity:.62;':''}" ${blocked?'':'data-product="'+esc(p.id)+'"'}><div class="item-picture">${img(p,'',index>=0&&index<2)}<span>${inactive?'DESACTIVADO':p.isPublished?'Publicado':'Referencial'}</span></div><div class="item-text"><strong>${esc(p.name)}</strong>${inactive?'<small style="color:#b91c1c;font-weight:800">DESACTIVADO · Fuera del horario de promoción</small>':''}<div class="item-bottom"><b>${p.disabled?'Consultar':cash(p.price)}</b><button data-quick="${p.id}" ${blocked?'disabled':''} aria-label="Agregar ${esc(p.name)}">${ic('plus',20)}</button></div></div></article>`}
+function card(p,index=-1){const inactive=promotionOutsideSchedule(p),blocked=promotionNotPurchasable(p);return `<article class="item" style="${inactive?'filter:grayscale(1);opacity:.62;':''}" ${blocked?'':'data-product="'+esc(p.id)+'"'}><div class="item-picture">${img(p,'',index>=0&&index<2)}${inactive?'<span>DESACTIVADO</span>':''}</div><div class="item-text"><strong>${esc(p.name)}</strong>${inactive?'<small style="color:#b91c1c;font-weight:800">DESACTIVADO · Fuera del horario de promoción</small>':''}<div class="item-bottom"><b>${p.disabled?'Consultar':cash(p.price)}</b><button data-quick="${p.id}" ${blocked?'disabled':''} aria-label="Agregar ${esc(p.name)}">${ic('plus',20)}</button></div></div></article>`}
 function carta(){const categories=menuCategories();st.category=categories.find(c=>c.toLocaleLowerCase('es-PE')===String(st.category||'').toLocaleLowerCase('es-PE'))||'Todos';const term=(st.search||'').toLocaleLowerCase('es-PE');const list=products.filter(p=>(st.category==='Todos'||categoryMatches(p,st.category))&&(!term||(p.name+' '+p.desc+' '+p.cat).toLocaleLowerCase('es-PE').includes(term))).sort((a,b)=>{const pa=Number(a.price),pb=Number(b.price);return (Number.isFinite(pa)?pa:Infinity)-(Number.isFinite(pb)?pb:Infinity)||String(a.name||'').localeCompare(String(b.name||''),'es-PE')});return `<div class="carta"><h1>La carta</h1><p>Elige lo que más te gusta.</p><div class="filters">${categories.map(c=>`<button data-filter="${esc(c)}" class="${c===st.category?'selected':''}">${esc(c)}</button>`).join('')}</div><div class="search-feedback">${st.search?`Resultados para «${esc(st.search)}» · <button data-clearsearch="1">Limpiar búsqueda</button>`:''}</div><div class="cards">${list.map((p,i)=>card(p,i)).join('')||'<p class="search-empty">No encontramos productos con estos filtros.</p>'}</div></div>`}
 let b3OrdersFilter='all';
 function b3OrderStatus(o){
@@ -3668,7 +3668,7 @@ function availability(){
 }
 function identity(){
  const p=st.mode==='delivery'?currentDeliveryOrderContact():st.profile;
- return `<div class="page form">${heading('Datos de este pedido','cart')}<p class="sub">${st.mode==='delivery'?'Confirma o cambia el nombre de quien recibirá este pedido. Puedes pedir para otra persona sin modificar tu perfil.':'Confirma los datos de quien recibirá el pedido.'}</p><label>Nombres<input id="first" autocomplete="given-name" value="${esc(p.first)}" maxlength="60" placeholder="Ingresa sus nombres"></label><label>Apellidos<input id="last" autocomplete="family-name" value="${esc(p.last)}" maxlength="60" placeholder="Ingresa sus apellidos"></label><label>DNI o CE (opcional)<input id="doc" autocomplete="off" value="${esc(p.doc)}" placeholder="Solo si necesitas un comprobante"></label>${phoneFields('phone',p.phone)}<button class="primary full" data-identity-next="1">Continuar</button></div>`;
+ return `<div class="page form">${heading('Datos de este pedido','cart')}<p class="sub">${st.mode==='delivery'?'Confirma o cambia el nombre de quien recibirá este pedido. Puedes pedir para otra persona sin modificar tu perfil.':'Confirma los datos de quien recibirá el pedido.'}</p><label>Nombres<input id="first" autocomplete="given-name" value="${esc(p.first)}" maxlength="60" placeholder="Ingresa sus nombres"></label><label>Apellidos<input id="last" autocomplete="family-name" value="${esc(p.last)}" maxlength="60" placeholder="Ingresa sus apellidos"></label>${phoneFields('phone',p.phone)}<label>Correo electrónico (opcional)<input id="order-email" type="email" autocomplete="email" maxlength="150" value="${esc(p.email||'')}" placeholder="correo@ejemplo.com"></label><button class="primary full" data-identity-next="1">Continuar</button></div>`;
 }
 const PHONE_COUNTRIES=[['+51','Perú'],['+57','Colombia'],['+593','Ecuador'],['+56','Chile'],['+54','Argentina'],['+52','México'],['+1','Estados Unidos / Canadá'],['+34','España'],['+55','Brasil'],['+58','Venezuela'],['+591','Bolivia']];
 function phoneFields(id,value){
@@ -3713,7 +3713,7 @@ function confirmDetails(){
    <h2>Persona que recibirá</h2>
    <p><b>Nombres:</b> ${esc(p.first)} ${esc(p.last)}</p>
    <p><b>Teléfono:</b> ${esc(p.phone)}</p>
-   <p><b>DNI o CE:</b> ${esc(p.doc||'No indicado (opcional)')}</p>
+   ${p.email?`<p><b>Correo:</b> ${esc(p.email)}</p>`:''}
    <button type="button" class="outline full" data-review-edit="identity">Editar datos de contacto</button>
    <hr>
    <h2>Entrega</h2>
@@ -4179,7 +4179,7 @@ async function submitPickupRequest(){
   const entry=api.prepareInteraction({appId:APP_ID,storeId:selected.id,
    catalogRevision:publishedRevision,items,customer:{
     firstName:String(st.profile.first||'').trim(),lastName:String(st.profile.last||'').trim(),
-    phone:internationalMobile(st.profile.phone),mode:'pickup'
+    phone:internationalMobile(st.profile.phone),...(st.profile.email?{email:st.profile.email}:{}),mode:'pickup'
    },orderForm:form,orderAcceptanceRequired:publishedOrderAcceptance.enabled,orderAcceptanceMinutes:publishedOrderAcceptance.minutes});
   const availability=await api.checkAgentAvailability({appId:APP_ID,storeId:selected.id});
   if(!availability.available)throw Error('La tienda seleccionada no tiene un agente disponible en este momento.');
@@ -5736,14 +5736,16 @@ if(b.hasAttribute('data-delivery-stop-check')){
 }
 if(b.hasAttribute('data-address-next')){if(deliveryRequestPending)return;if(v('address').length<6||v('district').length<2)return toast('Completa tu dirección y distrito');if(!['PREPARED','SUBMITTING','PENDING','ACCEPTED'].includes(window.B3OrderAvailability?.readInteraction?.()?.status))resetDeliveryOrderContact();st.profile.address=v('address');st.profile.district=v('district');st.profile.reference=v('reference');if(st.mode==='delivery')invalidateDeliverySelection();maybeSaveDeliveryAddress();save();if(st.scheduleMode==='reservation'){screen('reservationPicker');return}if(st.mode==='delivery')void resolveDelivery();else render();return}
 if(b.hasAttribute('data-identity-next')){
+ const email=v('order-email');
+ if(email&&(email.length>150||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))return toast('Verifica el correo electrónico');
  if(v('first').length<2||v('last').length<2||v('first').length>60||v('last').length>60)
   return toast('Ingresa nombres y apellidos de hasta 60 caracteres');
  if(st.mode==='delivery'){
   const p=currentDeliveryOrderContact();
-  p.first=v('first');p.last=v('last');p.doc=v('doc');
+  p.first=v('first');p.last=v('last');p.email=email;
   st.deliveryContactConfirmed=false;
  }else{
-  st.profile.first=v('first');st.profile.last=v('last');st.profile.doc=v('doc');
+  st.profile.first=v('first');st.profile.last=v('last');st.profile.email=email;
  }
  let fullPhone;
  try{fullPhone=readPhoneFields('phone')}catch(error){return toast(error.message)}

@@ -593,8 +593,8 @@
         value.length<=max&&!/[\x00-\x1f]/.test(value);
       const mode=customer?.mode;
       const allowed=mode==='delivery'
-        ?['firstName','lastName','phone','address','district','reference','mode']
-        :['firstName','lastName','phone','mode'];
+        ?['firstName','lastName','phone','address','district','reference','mode','email']
+        :['firstName','lastName','phone','mode','email'];
       if(!customer||typeof customer!=='object'||Array.isArray(customer)||
         !['delivery','pickup'].includes(mode)||
         Object.keys(customer).some(k=>!allowed.includes(k))||
@@ -603,6 +603,10 @@
         throw Error('Completa nombres, apellidos y celular internacional antes de enviar el pedido.');
       safeCustomer={firstName:customer.firstName.trim(),lastName:customer.lastName.trim(),
         phone:customer.phone,mode};
+      if(customer.email!==undefined){
+        if(!field(customer.email,3,150)||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customer.email.trim()))throw Error('Verifica el correo electrónico');
+        safeCustomer.email=customer.email.trim();
+      }
       if(mode==='delivery'){
         if(!field(customer.address,6,180)||!field(customer.district,2,80)||
           (customer.reference!==undefined&&
