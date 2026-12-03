@@ -24,6 +24,7 @@ import androidx.credentials.GetCredentialResponse;
 import androidx.credentials.ClearCredentialStateRequest;
 import androidx.credentials.exceptions.GetCredentialException;
 import androidx.credentials.exceptions.GetCredentialCancellationException;
+import androidx.credentials.exceptions.NoCredentialException;
 import androidx.credentials.exceptions.ClearCredentialException;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
@@ -230,7 +231,7 @@ public class MainActivity extends Activity {
             GetCredentialRequest request = new GetCredentialRequest.Builder()
                 .addCredentialOption(option).build();
             CredentialManager.create(this).getCredentialAsync(
-                this, request, new CancellationSignal(), getMainExecutor(),
+                this, request, new CancellationSignal(), command -> runOnUiThread(command),
                 new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
                     @Override public void onResult(GetCredentialResponse response) {
                         Credential credential = response.getCredential();
@@ -265,6 +266,8 @@ public class MainActivity extends Activity {
                         googleSignInRunning = false;
                         if (error instanceof GetCredentialCancellationException)
                             sendGoogleAuth("CANCELLED", "", null);
+                        else if (error instanceof NoCredentialException)
+                            sendGoogleAuth("ERROR", "No hay una cuenta de Google disponible. Agrega una cuenta o continúa como invitado.", null);
                         else sendGoogleAuth("ERROR", "No se pudo iniciar sesión con Google. Comprueba tu conexión y la configuración.", null);
                     }
                 });
@@ -297,7 +300,7 @@ public class MainActivity extends Activity {
         sendGoogleAuth("SIGNED_OUT", "", null);
         try {
             CredentialManager.create(this).clearCredentialStateAsync(
-                new ClearCredentialStateRequest(), null, getMainExecutor(),
+                new ClearCredentialStateRequest(), null, command -> runOnUiThread(command),
                 new CredentialManagerCallback<Void, ClearCredentialException>() {
                     @Override public void onResult(Void unused) {}
                     @Override public void onError(ClearCredentialException ignored) {}
@@ -534,9 +537,9 @@ public class MainActivity extends Activity {
                 } else {
                     getWindow().setStatusBarColor(background);
                     getWindow().setNavigationBarColor(background);
-                    getWindow().getDecorView().setSystemUiVisibility(
-                        splash ? 0 : (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
-                    );
+                    int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    if (Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    getWindow().getDecorView().setSystemUiVisibility(splash ? 0 : flags);
                 }
             });
         }
