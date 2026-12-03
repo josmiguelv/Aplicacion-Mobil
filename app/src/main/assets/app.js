@@ -6180,8 +6180,8 @@ void fetchNotifications();
 // Android computes the deadline from the published minutes and verified
 // acceptance. Close the remote communication when the timer expires.
 let firstFormExpiryBusy=false;
-async function processFirstFormExpiry(){
- const api=window.B3OrderAvailability,entry=api?.readInteraction?.();
+async function processFirstFormExpiry(entry=window.B3OrderAvailability?.readInteraction?.()){
+ const api=window.B3OrderAvailability;
  if(firstFormExpiryBusy||checkoutCancelInFlight||!entry?.interactionId)return;
  if(!entry.orderAcceptanceExpired&&!(entry.status==='PENDING'&&entry.orderAcceptanceRequired===true&&Number.isFinite(entry.orderAcceptanceDeadline)&&Date.now()>=entry.orderAcceptanceDeadline))return;
  firstFormExpiryBusy=true;
@@ -6214,7 +6214,7 @@ setInterval(()=>{
  const entry=window.B3OrderAvailability?.readInteraction?.();
  const clocks=document.querySelectorAll('[data-first-form-clock]');
  if(clocks.length){const label=firstFormClock(entry)||'00:00';clocks.forEach(n=>{if(n.textContent!==label)n.textContent=label});}
- void processFirstFormExpiry();
+ void processFirstFormExpiry(entry);
 },1000);
 let lastLocalExpiryInteractionId='';
 function showLocalPaymentExpiry(entry){
