@@ -494,6 +494,17 @@ public class MainActivity extends Activity {
     }
 
     private final class Bridge {
+        @JavascriptInterface public void shareProduct(String message) {
+            if(message==null||message.length()>2000||!message.endsWith("https://pollosb3.com/carta"))return;
+            runOnUiThread(()->{
+                android.content.Intent intent=new android.content.Intent(android.content.Intent.ACTION_SEND);
+                intent.setType("text/plain");
+                intent.putExtra(android.content.Intent.EXTRA_TEXT,message);
+                try{startActivity(android.content.Intent.createChooser(intent,"Compartir producto"));}
+                catch(android.content.ActivityNotFoundException ignored){}
+            });
+        }
+
         @JavascriptInterface public String getAppVersion() {
             return "v" + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")";
         }

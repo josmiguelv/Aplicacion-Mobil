@@ -3513,7 +3513,7 @@ function localDetail(){
    <button class="primary full" data-start="1" ${checkoutRefreshPending?'disabled':''}>${checkoutRefreshPending?'Verificando local...':'Continuar con Pide y Retira'}</button>
  </div>`;
 }
-function detail(){let p=product(st.selected);if(p&&promotionNotPurchasable(p))return '<div class="page">'+heading('Promoción desactivada','app')+'<div class="notice" role="status">Esta promoción está fuera de su fecha u horario de disponibilidad.</div><button class="primary full" data-tab="carta">Volver a la carta</button></div>';if(!p)return `<div class="page"><div class="empty-state"><h2>No hay productos publicados</h2><p>La carta estará disponible cuando Pollos B3 publique sus productos.</p><button class="primary" data-tab="carta">Volver a la carta</button></div></div>`;return `<div class="detail">${heading('','app')}<div class="detail-photo">${img(p)}</div><div class="detail-content"><h1>${esc(p.name)}</h1>${p.desc&&p.desc.trim().toLocaleLowerCase('es-PE')!==p.name.trim().toLocaleLowerCase('es-PE')?`<p>${esc(p.desc)}</p>`:''}<div class="detail-price"><strong>${cash(p.price)}</strong><div class="counter"><button data-qty="-1">−</button><span>${st.qty}</span><button data-qty="1">+</button></div></div><button class="primary full" data-add="1">Agregar · ${cash(p.price*st.qty)}</button></div></div>`}
+function detail(){let p=product(st.selected);if(p&&promotionNotPurchasable(p))return '<div class="page">'+heading('Promoción desactivada','app')+'<div class="notice" role="status">Esta promoción está fuera de su fecha u horario de disponibilidad.</div><button class="primary full" data-tab="carta">Volver a la carta</button></div>';if(!p)return `<div class="page"><div class="empty-state"><h2>No hay productos publicados</h2><p>La carta estará disponible cuando Pollos B3 publique sus productos.</p><button class="primary" data-tab="carta">Volver a la carta</button></div></div>`;return `<div class="detail">${heading('','app')}<div class="detail-photo">${img(p)}</div><div class="detail-content"><h1>${esc(p.name)}</h1>${p.desc&&p.desc.trim().toLocaleLowerCase('es-PE')!==p.name.trim().toLocaleLowerCase('es-PE')?`<p>${esc(p.desc)}</p>`:''}<div class="detail-price"><strong>${cash(p.price)}</strong><div class="counter"><button data-qty="-1">−</button><span>${st.qty}</span><button data-qty="1">+</button></div></div><button class="primary full" data-add="1">Agregar · ${cash(p.price*st.qty)}</button><button class="outline full" data-share-product="1">Compartir producto</button></div></div>`}
 function cart(){
  const draft=!!activePersonalCheckout();
  const cartItems=shoppingCart();
@@ -5650,6 +5650,14 @@ if(b.hasAttribute('data-start')){
  if(st.stage==='localDetail'&&st.mode==='pickup'){if(!st.pickupScheduleSelected){checkoutPending=true;screen('scheduleChoice');return}void confirmStore('pickup',st.store);return}
  if(st.selected&&product(st.selected)){screen('detail');return}
  nav('carta');return;
+}
+if(b.hasAttribute('data-share-product')){
+ const p=product(st.selected);
+ if(!p||promotionNotPurchasable(p))return toast('Producto no disponible');
+ const message=[p.name,p.desc&&p.desc!==p.name?p.desc:'',cash(p.price),'Consulta la carta de Pollos B3: https://pollosb3.com/carta'].filter(Boolean).join('\n');
+ if(window.AndroidBridge?.shareProduct){window.AndroidBridge.shareProduct(message);return}
+ if(navigator.share){try{await navigator.share({text:message})}catch(error){if(error?.name!=='AbortError')toast('No se pudo compartir el producto')}return}
+ toast('Compartir no está disponible en este dispositivo');return;
 }
 if(b.dataset.product||b.dataset.quick){
  const requested=b.dataset.product||b.dataset.quick;
