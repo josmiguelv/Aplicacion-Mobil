@@ -462,6 +462,10 @@ public class MainActivity extends Activity {
     }
 
     private final class Bridge {
+        @JavascriptInterface public String getAppVersion() {
+            return "v" + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")";
+        }
+
         // Diagnostic-only bridge: strict stage allowlist, monotonic timestamp and
         // elapsed milliseconds. No user content, order identifiers or credentials.
         @JavascriptInterface public void orderFlowDiagnostic(String stage,long elapsedMs){
