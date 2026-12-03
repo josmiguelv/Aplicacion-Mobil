@@ -344,6 +344,7 @@ public class MainActivity extends Activity {
         try{
             JSONObject data=new JSONObject();
             data.put("state",state);data.put("httpStatus",status);
+            data.put("interactionId",orderWsInteraction);
             final String payload=data.toString();
             runOnUiThread(()->{if(web!=null)web.evaluateJavascript(
                 "window.dispatchEvent(new CustomEvent('b3-order-ws-health',{detail:"+payload+"}))",null);});
@@ -355,6 +356,7 @@ public class MainActivity extends Activity {
         orderSocketReconnect=null;
         if(orderSocket!=null){orderSocket.close(1000,"Done");orderSocket=null;}
         orderSocketIdentity="";
+        if(!orderWsInteraction.isEmpty())emitOrderSocketHealth("CLOSED",1000);
     }
     private void openOrderSocket(){
         if(!orderSocketForeground||orderWsInteraction.isEmpty()||orderSocket!=null)return;
@@ -374,6 +376,7 @@ public class MainActivity extends Activity {
             okhttp3.Request request=new okhttp3.Request.Builder().url(url)
                 .header("X-Order-Access-Key",orderWsKey).build();
             orderSocketIdentity=identity;
+            emitOrderSocketHealth("CONNECTING",0);
             orderSocket=orderWsHttp.newWebSocket(request,new okhttp3.WebSocketListener(){
                 @Override public void onOpen(okhttp3.WebSocket ws,okhttp3.Response response){
                     runOnUiThread(()->{

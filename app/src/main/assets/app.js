@@ -979,6 +979,8 @@ let b3OrderEventWakeQueued=false;
 let b3WsWakeAt=0;
 let b3WsLastCheckAt=Number.NEGATIVE_INFINITY;
 let b3WsConnectionState='UNKNOWN';
+let b3WsHealthInteractionId='';
+let b3ChatFallbackLastAt=0;
 let b3PendingVerifiedApproval=null;
 // In-memory monotonic milestones. Diagnostics never contain message or identity.
 const b3ConversationTimings=new Map();
@@ -995,7 +997,10 @@ function b3ConversationElapsed(id,stage){
 }
 window.addEventListener('b3-order-ws-health',event=>{
  const state=event?.detail?.state;
- if(['OPEN','CLOSED','FAILED','REJECTED'].includes(state)){
+ const id=event?.detail?.interactionId;
+ if(!id||!b3OrderSocketSubscription.startsWith(id+':'))return;
+ if(['OPEN','CLOSED','FAILED','REJECTED','CONNECTING'].includes(state)){
+  b3WsHealthInteractionId=id;
   b3WsConnectionState=state;
   console.info('[B3 WSS]',state,Number(event.detail.httpStatus)||0);
   b3FlowTrace('WS_STATE_'+state);
@@ -1157,6 +1162,7 @@ function syncOrderSocket(entry){
  const identity=eligible?[selected.interactionId,selected.idempotencyKey,selected.body.storeId].join(':'):'';
  if(identity===b3OrderSocketSubscription)return;
  b3OrderSocketSubscription=identity;
+ b3WsHealthInteractionId='';
  if(eligible){
   b3FlowTrace('WS_SUBSCRIBE_REQUEST');
   b3ConversationMark(selected.interactionId,'wsSubscribed');
@@ -4845,11 +4851,17 @@ function openChatOverlay(id=null){
  // WSS drives replies; sparse fallback recovers missed notifications
  // without exhausting the shared GET/POST counter before customer text.
  if(b3ChatFallbackTimer!==null)clearInterval(b3ChatFallbackTimer);
+ b3ChatFallbackLastAt=performance.now();
  if(!terminalOrderChat(entry?.interactionId))b3ChatFallbackTimer=setInterval(()=>{
   const active=chatOverlay?chatEntry():null;
-  if(active?.interactionId&&document.visibilityState==='visible')
-   void fetchOrderChatMessages(active.interactionId,{background:true});
- },12000);
+  if(!active?.interactionId||document.visibilityState!=='visible'||terminalOrderChat(active.interactionId))return;
+  const healthy=b3WsConnectionState==='OPEN'&&b3WsHealthInteractionId===active.interactionId&&
+   b3OrderSocketSubscription.startsWith(active.interactionId+':');
+  const now=performance.now();
+  if(now-b3ChatFallbackLastAt<(healthy?30000:12000))return;
+  b3ChatFallbackLastAt=now;
+  void fetchOrderChatMessages(active.interactionId,{background:true});
+ },3000);
 }
 function closeChatOverlay(){
  if(!chatOverlay)return;
