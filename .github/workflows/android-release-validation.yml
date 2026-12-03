@@ -18,10 +18,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: android-actions/setup-android@v3
       - name: SDK
         shell: pwsh
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = $env:ANDROID_HOME
+          if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
+          if (-not $sdk) { throw 'Hosted Android SDK missing' }
+          $manager = Get-ChildItem (Join-Path $sdk 'cmdline-tools') -Filter sdkmanager.bat -Recurse | Select-Object -First 1
+          if (-not $manager) { throw 'SDK manager missing' }
+          & $manager.FullName "platforms;android-36" "build-tools;36.0.0"
+          if ($LASTEXITCODE -ne 0) { throw 'SDK installation failed' }
       - name: Debug preflight
         shell: pwsh
         run: ./scripts/prepare-playstore.ps1
@@ -46,10 +53,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: android-actions/setup-android@v3
       - name: SDK
         shell: pwsh
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = $env:ANDROID_HOME
+          if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
+          if (-not $sdk) { throw 'Hosted Android SDK missing' }
+          $manager = Get-ChildItem (Join-Path $sdk 'cmdline-tools') -Filter sdkmanager.bat -Recurse | Select-Object -First 1
+          if (-not $manager) { throw 'SDK manager missing' }
+          & $manager.FullName "platforms;android-36" "build-tools;36.0.0"
+          if ($LASTEXITCODE -ne 0) { throw 'SDK installation failed' }
       - name: Signed release preflight
         shell: pwsh
         env:
