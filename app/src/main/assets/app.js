@@ -177,7 +177,7 @@ function markNotificationRead(id){
  if(typeof id!=='string'||!id)return;
  if(!readNotificationIds.includes(id)){
   readNotificationIds=[...readNotificationIds,id].slice(-400);
-  localStorage.setItem(NOTIFICATIONS_READ_KEY,JSON.stringify(readNotificationIds));
+  try{localStorage.setItem(NOTIFICATIONS_READ_KEY,JSON.stringify(readNotificationIds));}catch(error){console.warn('[B3] notification read persistence failed',error?.name);}
  }
  window.AndroidBridge?.markMarketingNotificationRead?.(id);
 }
@@ -4587,7 +4587,12 @@ async function sendChatImageDraft(){
  finally{b3ChatBusy=false;refreshChatTimeline();}
 }
 const b3ChatClosedByServer=new Set();
-const b3TerminalChatIds=new Set(JSON.parse(localStorage.getItem('b3-terminal-chat-ids-v1')||'[]'));
+let b3TerminalPersistencePending=false;
+const b3TerminalChatIds=new Set();
+try{
+ const ids=JSON.parse(localStorage.getItem('b3-terminal-chat-ids-v1')||'[]');
+ if(Array.isArray(ids))for(const id of ids)if(typeof id==='string'&&id)b3TerminalChatIds.add(id);
+}catch(error){console.warn('[B3] terminal storage unreadable',error?.name);}
 function terminalOrderChat(id){
  return !!id&&(b3TerminalChatIds.has(id)||!!st.orders?.some(o=>o?.interactionId===id&&['DELIVERED','CANCELLED'].includes(o.status)));
 }
@@ -4603,12 +4608,15 @@ function closeCancelledTerminal(entry,cause){
 }
 function finishTerminalOrderCommunication(interactionId){
  if(!interactionId)return;
+ const alreadyTerminal=b3TerminalChatIds.has(interactionId);
  b3TerminalChatIds.add(interactionId);
  // A terminal conversation cannot send its unsent image draft anymore.
  // Keep confirmed messages and previews, and leave other orders untouched.
  b3ChatImageDrafts.delete(interactionId);
  releaseReceiptPreview(interactionId);
- try{localStorage.setItem('b3-terminal-chat-ids-v1',JSON.stringify([...b3TerminalChatIds]));}catch(error){console.warn('[B3] terminal persistence failed',error?.name);}
+ if(!alreadyTerminal||b3TerminalPersistencePending){
+  try{localStorage.setItem('b3-terminal-chat-ids-v1',JSON.stringify([...b3TerminalChatIds]));b3TerminalPersistencePending=false;}catch(error){b3TerminalPersistencePending=true;console.warn('[B3] terminal persistence failed',error?.name);}
+ }
  const opening=b3WsOpeningRechecks.get(interactionId);
  if(opening!==undefined){clearTimeout(opening);b3WsOpeningRechecks.delete(interactionId)}
  const timer=b3ChatEventTimers.get(interactionId);
