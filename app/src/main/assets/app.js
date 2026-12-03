@@ -2776,12 +2776,13 @@ function orderStageDisplay(order,id,title,info){
 function trackCard(o){
  const index=Math.max(0,ORDER_STAGES.findIndex(row=>row[0]===o.status));
  return '<div class="b3-track">'+(isDemoOrder(o)?'<p class="b3-demo-alert">REGISTRO LOCAL ANTERIOR — Los estados no están confirmados por Pollos B3.</p>':'')+
- '<div class="b3-track-heading"><strong>Seguimiento visual</strong><span>'+Math.round((index+1)/ORDER_STAGES.length*100)+'% de etapas</span></div>'+
+ '<div class="b3-track-heading"><strong>Estado de tu pedido</strong><span>'+esc(orderStageDisplay(o,...ORDER_STAGES[index]).title)+'</span></div>'+
  '<div class="b3-track-bar"><div style="width:'+((index+1)/ORDER_STAGES.length*100)+'%"></div></div>'+
+ (!isDemoOrder(o)&&Number.isFinite(o.lastTrackingAt)&&o.lastTrackingAt>0?'<p class="smallprint">Último cambio: '+esc(new Date(o.lastTrackingAt).toLocaleString('es-PE',{timeZone:'America/Lima',dateStyle:'short',timeStyle:'short'}))+'</p>':'')+
  ORDER_STAGES.map(([id,title,info],i)=>{
-  const completed=i<=index;
+  const completed=i<index;
   const display=orderStageDisplay(o,id,title,info);
-  return '<div class="b3-track-stage '+(completed?'done':i===index+1?'current':'upcoming')+'"><span class="b3-track-dot">'+(completed?'✓':i+1)+'</span><div><b>'+esc(display.title)+'</b><small>'+(completed?'Completado':i===index+1?esc(display.info):'Pendiente')+'</small></div></div>';
+  return '<div class="b3-track-stage '+(completed||i===index&&o.status==='DELIVERED'?'done':i===index?'current':'upcoming')+'"><span class="b3-track-dot">'+(completed?'✓':i+1)+'</span><div><b>'+esc(display.title)+'</b><small>'+(completed?'Completado':i===index?esc(display.info):'Pendiente')+'</small></div></div>';
  }).join('')+
  
  (!isDemoOrder(o)&&o.status!=='DELIVERED'?'<button class="outline full" data-tracking-refresh="1">Actualizar seguimiento</button>':'')+'</div>';
@@ -3719,6 +3720,11 @@ function confirmDetails(){
    <p><b>Distrito:</b> ${esc(st.profile.district)}</p>
    <p><b>Referencia:</b> ${esc(st.profile.reference||'No indicada')}</p>
    <button type="button" class="outline full" data-review-edit="deliveryAddress">Editar dirección</button>
+   <hr><h2>Tu pedido</h2>
+   ${st.cart.map(item=>{const p=product(item.id);return `<p>${esc(p?.name||'Producto')} ×${item.qty} <b>${cash((p?.price||0)*item.qty)}</b></p>`}).join('')}
+   <p><b>Subtotal:</b> ${cash(subtotal())}</p>
+   <p><b>Delivery:</b> ${deliveryQuoteValid()?cash(st.quote.deliveryFeePen):'Por confirmar'}</p>
+   <p><b>Total estimado:</b> ${deliveryQuoteValid()?cash(orderTotal()):'Por confirmar'}</p>
   </div>
   <button type="button" class="primary full" data-review-confirm="1">Confirmar datos y enviar solicitud</button>
   <p class="smallprint">Después de enviar la solicitud, cualquier cambio requiere cancelarla primero.</p>
@@ -3755,7 +3761,7 @@ function prepaymentReview(){
    <p class="grand">Total a pagar <strong>${valid?cash(orderTotal()):'Pendiente'}</strong></p>
   </div>
   ${personalCheckoutTimeHtml()}
-  <p class="b3-checkout-price-note">El delivery se estima por la distancia en línea recta y la tarifa publicada de la sede, sin Google Routes. El importe se muestra antes de elegir cómo pagar.</p>
+  <p class="b3-checkout-price-note">El costo de delivery se calcula según la distancia y la tarifa de la sede. Revisa el total antes de elegir cómo pagar.</p>
   ${checkoutReviewNote?'<div class="notice" role="alert">'+esc(checkoutReviewNote)+'</div>':''}
   <p class="smallprint">La sede deberá validar el pago antes de registrar el pedido.</p>
   <button class="primary full" data-prepay-payment="1" ${valid?'':'disabled'}>Elegir método de pago</button>
