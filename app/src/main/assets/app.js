@@ -521,6 +521,11 @@ async function fetchConfig({strict=false}={}){
   catalogPublished=true;
   publishedPromotions=Array.isArray(c.promotions)?c.promotions.filter(p=>p&&typeof p.title==='string'&&p.title.trim()):[];
   publishedVacancies=Array.isArray(c.jobVacancies)?c.jobVacancies:[];
+  // A successful full refresh already contains the promotion snapshot.
+  // Reuse it only for passive promotion polling, never for checkout validation.
+  if(!promotionSyncPromise&&Array.isArray(c.promotions)){
+   promotionSyncAt=Date.now();promotionSyncOk=true;
+  }
   storeGeocoding=false;
   if(st.coords)resolveStoreDistances();
   st.configReady=true;
