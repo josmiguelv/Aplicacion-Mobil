@@ -10,12 +10,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
       - name: SDK
@@ -32,7 +32,7 @@ jobs:
       - name: Debug preflight
         shell: pwsh
         run: ./scripts/prepare-playstore.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: pollos-b3-debug-validation
           path: app/build/outputs/apk/debug/*.apk
@@ -45,12 +45,12 @@ jobs:
     timeout-minutes: 40
     environment: android-release
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
       - name: SDK
@@ -89,7 +89,7 @@ jobs:
           } finally {
             Remove-Item -LiteralPath $env:B3_UPLOAD_KEYSTORE -Force -ErrorAction SilentlyContinue
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: pollos-b3-signed-aab
           path: app/build/outputs/bundle/release/app-release.aab
