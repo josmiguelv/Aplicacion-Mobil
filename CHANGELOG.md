@@ -15,4 +15,9 @@
 - FORM: referencia de entrega, agrupación de productos programados y orden de campos actualizado; validadores Java/JS admiten estructuras anteriores. Ver docs/FORM_OPERACION_VIGENTE.md.
 - Evidencia previa: build Debug limpio exitoso y 10 pruebas de preflight antes de los cambios recientes de FORM; APK 8.87 MiB observado entonces, no tamaño actual.
 
-Pendientes: build limpio y regresión de FORM recientes, observaciones opcionales, certificación física, advertencias de toolchain, identidad, páginas legales y eliminación real, firma/Firebase, 16 KiB y ficha. Sin publicación.
+Pendientes: regresión física de FORM recientes, observaciones opcionales, certificación física, advertencias de toolchain, identidad, páginas legales y eliminación real, firma/Firebase, 16 KiB y ficha. Sin publicación.
+
+### Validación y ubicación — 03/12/2026
+- Correo opcional, contraste de detalle y mensajes de FORM; ubicación nativa con límite de 100 m, validación manual, sugerencias de texto y mapa de delivery inmediato/programado.
+- Preflight corregido en 98110d5: usuario reportó BUILD SUCCESSFUL en 56 s (46 tareas). No acredita Release ni 16 KiB.
+- 3399172: reutilización de lectura de interacción del temporizador de FORM 1; pendiente nueva validación Debug.
