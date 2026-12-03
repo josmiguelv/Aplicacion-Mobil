@@ -45,7 +45,13 @@ function hasDeliveryDestination(address,district){
  return !!deliveryLocation&&deliveryLocation.key===deliveryAddressKey(address,district)&&
   Number.isFinite(deliveryLocation.latitude)&&Number.isFinite(deliveryLocation.longitude);
 }
+function deliveryLocationPreview(){
+ if(!hasDeliveryDestination(st.profile.address,st.profile.district))return '';
+ const url='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(deliveryLocation.latitude+','+deliveryLocation.longitude);
+ return '<button type="button" class="outline full" data-openmaps="'+esc(url)+'">Ver ubicación en el mapa</button>';
+}
 function geocodeDeliveryDestination(address,district){
+ if(deliveryGeocodeTask)deliveryGeocodeTask.reject('Se inició una nueva verificación de dirección.');
  if(!window.AndroidBridge?.geocodeDeliveryAddress)
   return Promise.reject(Error('No es posible ubicar esta dirección en esta versión. Actualiza la app o usa tu ubicación actual en el punto de entrega.'));
  const token=String(++deliveryGeocodeSequence);
@@ -2464,6 +2470,7 @@ function fulfillmentOverlay(){
    <button type="button" class="primary full" style="background:#e60019;color:#fff;border:1px solid #e60019;font-weight:800;min-height:56px" data-gps="1">${ic('pin',18)} Usar mi ubicación actual</button>
    <p class="smallprint">${hasDeliveryDestination(st.profile.address,st.profile.district)&&deliveryLocation.source==='gps'?'Ubicación seleccionada. Revisa calle y número.':'Puedes usar tu ubicación actual o ingresar la dirección manualmente.'}</p>
    ${deliveryGpsMessage?`<div class="notice" role="status">${esc(deliveryGpsMessage)}</div>`:''}
+ <div data-delivery-location-preview="1">${deliveryLocationPreview()}</div>
    <label>Dirección completa<input id="address" autocomplete="street-address" placeholder="Calle, avenida, número e interior" value="${esc(st.profile.address)}"></label>
    <label>Distrito<input id="district" placeholder="Distrito de entrega" value="${esc(st.profile.district||'')}"></label>
    
@@ -5006,6 +5013,7 @@ function address(){return `<div class="page form b3-address-page">${heading('Dir
  <button type="button" class="primary full" style="background:#e60019;color:#fff;border:1px solid #e60019;font-weight:800;min-height:56px" data-gps="1">${ic('pin',18)} Usar mi ubicación actual</button>
  <p class="smallprint">Completaremos la dirección cuando sea posible. Revisa el número de puerta y el distrito. La distancia es aproximada en línea recta.</p>
  ${deliveryGpsMessage?`<div class="notice" role="status">${esc(deliveryGpsMessage)}</div>`:''}
+ <div data-delivery-location-preview="1">${deliveryLocationPreview()}</div>
  ${hasDeliveryDestination(st.profile.address,st.profile.district)&&deliveryLocation.source==='gps'?'<div class="notice">Ubicación seleccionada para esta dirección.</div>':''}
  <label>Dirección completa<input id="address" maxlength="180" autocomplete="street-address" placeholder="Calle, avenida y número" value="${esc(st.profile.address||'')}"></label>
  <label>Distrito<input id="district" maxlength="80" value="${esc(st.profile.district||'')}"></label>
@@ -5894,16 +5902,12 @@ root.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&(e.target
 root.addEventListener('submit',e=>{if(e.target.id==='home-search-form'){e.preventDefault();st.search=(document.getElementById('home-search-field')?.value||'').trim().slice(0,60);st.category='Todos';nav('carta');return}if(e.target.id==='chat-form'){e.preventDefault();toast('El chat se habilitará después de confirmar el pago.')}});
 root.addEventListener('input',e=>{if(e.target.id==='address'||e.target.id==='district'){
  deliveryGpsPending=false; // Do not overwrite customer edits with a delayed GPS reverse-geocoding callback.
- const correctingGpsDistrict=e.target.id==='district'&&deliveryLocation?.source==='gps'&&
-  String(document.getElementById('address')?.value||'').trim()===st.profile.address;
- if(correctingGpsDistrict){
-  st.profile.district=e.target.value.trim();
-  deliveryLocation.key=deliveryAddressKey(st.profile.address,st.profile.district);
-  deliveryGpsMessage='Distrito corregido. Conservamos la ubicación elegida para esta misma dirección.';
- }else{
-  deliveryLocation=null;invalidateDeliverySelection();
-  deliveryGpsMessage='Dirección editada: se volverá a verificar su ubicación antes de calcular el reparto.';
- }
+ if(deliveryGeocodeTask)deliveryGeocodeTask.reject('La dirección cambió. Vuelve a verificarla.');
+ deliveryLocation=null;confirmedDeliveryReviewKey=null;reservationQuote=null;
+ invalidateDeliverySelection();
+ deliveryGpsMessage='Dirección editada. Verifica nuevamente tu ubicación.';
+ const preview=root.querySelector('[data-delivery-location-preview]');
+ if(preview)preview.replaceChildren();
  deliveryRequestError='';const warning=root.querySelector('[role="alert"]');if(warning)warning.remove()
 }if(e.target.id==='cash'){st.cash=e.target.value;let change=document.getElementById('change');if(change)change.textContent=Number(st.cash)>=orderTotal()?`Vuelto referencial: ${cash(Number(st.cash)-orderTotal())}`:'Ingresa un monto igual o mayor al total';}});
 
