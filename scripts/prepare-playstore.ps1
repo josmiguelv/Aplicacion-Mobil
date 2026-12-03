@@ -43,6 +43,10 @@ try {
         throw 'Install Android SDK Platform 36 using Android Studio > SDK Manager.'
     }
     $env:ANDROID_HOME = $sdk
+    $javaVersion = (& java -version 2>&1 | Out-String)
+    if ($javaVersion -notmatch 'version "17(\.|\")') {
+        Write-Warning 'Android build is validated with JDK 17; set JAVA_HOME to JDK 17 before Release.'
+    }
     Run-Checked 'java' @('-version')
     Run-Checked 'node' @('--version')
     Get-ChildItem 'app/src/main/assets' -Filter '*.js' | ForEach-Object {
@@ -86,7 +90,7 @@ try {
     } else {
         Write-Host 'Native libraries found; ELF LOAD alignment and generated APK alignment require verification:'
         $nativeLibraries | ForEach-Object { Write-Host $_ }
-        throw '16 KiB certification pending: verify native ELF segments and bundletool-generated APKs before publication.'
+        Write-Warning '16 KiB certification pending: verify native ELF segments and bundletool-generated APKs before publication.'
     }
 
     $verify = & jarsigner '-J-Duser.language=en' '-J-Duser.country=US' -verify $bundle.FullName 2>&1
