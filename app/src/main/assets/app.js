@@ -461,7 +461,7 @@ function paymentConfirmationForm(imageUrl=''){
   {variable:'Pedido',value:items},
   {variable:'Subtotal',value:cash(subtotal())},
   {variable:'Delivery',value:cash(st.quote?.deliveryFeePen??0)},
-  {variable:'Dirección',value:[st.profile.address,st.profile.district].filter(Boolean).join(', ')},
+  {variable:'Dirección',value:[st.profile.address,st.profile.district,st.profile.reference?.trim()?'Referencia: '+st.profile.reference.trim():undefined].filter(Boolean).join(', ')},
   {variable:'Total',value:cash(orderTotal())}
  ];
  const scheduled=entry.orderForm?.title==='VALIDACIÓN DE RESERVA';
@@ -731,9 +731,10 @@ function deliveryOrderTicketForm(address,district){
   used.add(label.toLocaleLowerCase('es-PE'));
   return {variable:label,value:quantity+' × '+cash(lineCents/100)};
  });
- const shown=named.length<=8?named:[...named.slice(0,7)];
- if(named.length>8){
-  const overflow=lines.slice(7).map(x=>x.name+' ('+x.quantity+' × '+cash(x.lineCents/100)+')').join(' · ');
+ const limit=st.scheduleMode==='reservation'?7:8;
+ const shown=named.length<=limit?named:[...named.slice(0,limit-1)];
+ if(named.length>limit){
+  const overflow=named.slice(limit-1).map(f=>f.variable+': '+f.value).join(' · ');
   if(overflow.length>500)
    throw Error('El pedido tiene demasiados productos para mostrar su detalle completo en el FORM. Reduce la cantidad de productos distintos.');
   shown.push({variable:'Productos restantes',value:overflow});
@@ -753,7 +754,7 @@ function deliveryOrderTicketForm(address,district){
   {variable:'Dirección y referencia',value:destination}
  ];
  const scheduled=st.scheduleMode==='reservation';
- if(scheduled){const when=window.B3ReservationForms.schedule(st.reservationAt);if(fields.length===10){const merged=fields.splice(6,2);fields.splice(6,0,{variable:'Detalle adicional',value:merged.map(f=>f.variable+': '+f.value).join(' · ')});}fields.unshift({variable:'Fecha',value:when.date+' · '+(()=>{const [h,m]=st.reservationAt.split('T')[1].split(':').map(Number);return (h%12||12)+':'+String(m).padStart(2,'0')+' '+(h<12?'a. m.':'p. m.');})()});}
+ if(scheduled){const when=window.B3ReservationForms.schedule(st.reservationAt);fields.unshift({variable:'Fecha',value:when.date+' · '+(()=>{const [h,m]=st.reservationAt.split('T')[1].split(':').map(Number);return (h%12||12)+':'+String(m).padStart(2,'0')+' '+(h<12?'a. m.':'p. m.');})()});}
  const title=scheduled?'VALIDACIÓN DE RESERVA':'VALIDACIÓN DE PEDIDO',subtitle=scheduled?'Confirmar disponibilidad para delivery programado':'Confirmar disponibilidad para delivery';
  if(fields.length>10||fields.some(({variable,value})=>
     variable.length>80||value.length>500||!value.trim()))
