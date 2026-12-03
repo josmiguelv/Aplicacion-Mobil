@@ -1200,6 +1200,12 @@ public class MainActivity extends Activity {
                                 throw new IllegalArgumentException("Invalid pickup receipt");
                         }
                         int offset=scheduledOrder?1:0;
+                        if(orderApproval&&fields.length()>offset&&"Dirección y referencia".equals(fields.optJSONObject(offset).optString("variable",""))){
+                            JSONArray validationFields=new JSONArray();
+                            for(int j=0;j<fields.length();j++)if(j!=offset)validationFields.put(fields.opt(j));
+                            validationFields.put(fields.opt(offset));
+                            fields=validationFields;
+                        }
                         int productsCount=orderApproval?fields.length()-2-offset:0;
                         java.util.HashSet<String> productLabels=new java.util.HashSet<>();
                         for (int i = 0; i < fields.length(); i++) {

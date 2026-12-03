@@ -11,7 +11,7 @@ assert.ok(start>=0&&end>start,'Native payment FORM validator must be present');
 const native=java.slice(start,end);
 
 test('Native Android payment validator matches six JS FORM variables',()=>{
- const nativeLabels=native.match(/String\[\] required=\{([^}]+)\}/)?.[1];
+ const nativeLabels=native.match(/:new String\[\]\{([^}]+)\}/)?.[1];
  assert.ok(nativeLabels,'Expected six native required variables');
  const fields=Array.from(nativeLabels.matchAll(/"([^"]+)"/g),x=>x[1]);
  assert.deepEqual(fields,['N.º de pedido','Pedido','Subtotal','Delivery','Dirección','Total']);

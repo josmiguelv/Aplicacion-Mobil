@@ -715,7 +715,7 @@ function deliveryOrderTicketForm(address,district){
  });
  if(Math.abs(subtotalCents/100-subtotal())>.015)
   throw Error('El subtotal del ticket no coincide con el carrito publicado.');
- const reserved=new Set(['subtotal','dirección y referencia','productos restantes','productos']);
+ const reserved=new Set(['fecha','subtotal','dirección y referencia','productos restantes','productos','observaciones']);
  const used=new Set();
  const named=lines.map(({name,quantity,lineCents})=>{
   if(name.length>80)throw Error('Un nombre de producto supera los 80 caracteres permitidos por el FORM.');
@@ -756,6 +756,7 @@ function deliveryOrderTicketForm(address,district){
  ];
  const scheduled=st.scheduleMode==='reservation';
  if(scheduled){const when=window.B3ReservationForms.schedule(st.reservationAt);fields.unshift({variable:'Fecha',value:when.date+' · '+(()=>{const [h,m]=st.reservationAt.split('T')[1].split(':').map(Number);return (h%12||12)+':'+String(m).padStart(2,'0')+' '+(h<12?'a. m.':'p. m.');})()});}
+ fields.splice(scheduled?1:0,0,fields.pop());
  const title=scheduled?'VALIDACIÓN DE RESERVA':'VALIDACIÓN DE PEDIDO',subtitle=scheduled?'Confirmar disponibilidad para delivery programado':'Confirmar disponibilidad para delivery';
  if(fields.length>10||fields.some(({variable,value})=>
     variable.length>80||value.length>500||!value.trim()))

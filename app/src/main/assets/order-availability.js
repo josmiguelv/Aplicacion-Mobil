@@ -527,7 +527,8 @@
     });
     const scheduled=form.title==='VALIDACIÓN DE RESERVA';
     if(scheduled&&(fields[0]?.variable!=='Fecha'||!fields[0].value.trim()))throw Error('Confirma la fecha de reserva.');
-    const ticketFields=scheduled?fields.slice(1):fields;
+    const ticketFields=scheduled?fields.slice(1):fields.slice();
+    if(ticketFields[0]?.variable==='Dirección y referencia')ticketFields.push(ticketFields.shift());
     const labels=ticketFields.map(f=>f.variable);
     const productFields=ticketFields.length-2;
     const legacy=labels.join('|')==='Productos|Subtotal|Dirección y referencia';
