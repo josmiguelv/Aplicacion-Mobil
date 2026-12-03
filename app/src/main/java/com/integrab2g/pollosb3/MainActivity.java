@@ -773,6 +773,7 @@ public class MainActivity extends Activity {
                     if (!Geocoder.isPresent()) throw new IllegalStateException("El servicio de ubicación por dirección no está disponible");
                     Geocoder geocoder = new Geocoder(MainActivity.this, new Locale("es", "PE"));
                     List<Address> matches = geocoder.getFromLocationName(address + ", " + district + ", Perú", 3);
+                    java.util.LinkedHashSet<String> suggestions = new java.util.LinkedHashSet<>();
                     if (matches != null) {
                         for (Address item : matches) {
                             if (!item.hasLatitude() || !item.hasLongitude()) continue;
@@ -782,6 +783,11 @@ public class MainActivity extends Activity {
                             String number = normalizeDeliveryAddress(item.getSubThoroughfare());
                             String requested = normalizeDeliveryAddress(address);
                             String wantedDistrict = normalizeDeliveryAddress(district);
+                            if (!number.isEmpty() && !road.isEmpty() &&
+                                (wantedDistrict.equals(normalizeDeliveryAddress(item.getLocality())) ||
+                                 wantedDistrict.equals(normalizeDeliveryAddress(item.getSubAdminArea())))) {
+                                suggestions.add(item.getThoroughfare().trim() + " " + item.getSubThoroughfare().trim());
+                            }
                             if (number.isEmpty() || !requested.equals(road + " " + number)) continue;
                             if (!wantedDistrict.equals(normalizeDeliveryAddress(item.getLocality())) &&
                                 !wantedDistrict.equals(normalizeDeliveryAddress(item.getSubAdminArea()))) continue;
@@ -791,7 +797,10 @@ public class MainActivity extends Activity {
                             latitude = lat; longitude = lng; break;
                         }
                     }
-                    if (latitude == null) throw new IllegalStateException("No pudimos verificar la calle, número y distrito. Revisa la dirección o usa tu ubicación actual en el destino.");
+                    if (latitude == null) {
+                        String hint = suggestions.isEmpty() ? "" : " Posibles coincidencias en tu distrito: " + android.text.TextUtils.join("; ", suggestions) + ".";
+                        throw new IllegalStateException("No pudimos verificar la calle, número y distrito." + hint + " Revisa la dirección o usa tu ubicación actual en el destino.");
+                    }
                 } catch (Exception ex) {
                     error = ex.getMessage() == null ? "No se pudo localizar la dirección" : ex.getMessage();
                 }
