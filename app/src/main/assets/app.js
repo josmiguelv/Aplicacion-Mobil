@@ -678,7 +678,7 @@ function publishedOrderItems(){
   const p=product(x.id),id=String(x.id).replace(/^api:/,'');
   if(!p?.isPublished||promotionNotPurchasable(p)||!String(x.id).startsWith('api:')||!uuid.test(id)||
     !Number.isInteger(x.qty)||x.qty<1||x.qty>99)
-   throw Error('Solo puedes validar productos publicados y cantidades válidas. Retira los productos de muestra.');
+   throw Error('Solo puedes incluir productos publicados y cantidades válidas. Revisa tu carrito y vuelve a intentarlo.');
   return {productId:id,quantity:x.qty};
  });
 }
@@ -3029,11 +3029,11 @@ function home(){
       <div class="reco-scroll" style="display:flex;gap:12px;overflow-x:auto">${promos.map(p=>`<article class="reco" style="flex:0 0 calc((100% - 12px)/2);min-width:0"><button class="reco-view" data-product="${p.id}" aria-label="Ver ${esc(p.name)}">${img(p)}<span class="reco-name">${esc(p.name)}</span></button><div class="reco-bottom"><b>${p.disabled?'Consultar':cash(p.price)}</b><button data-quick="${p.id}" ${p.disabled?'disabled':''} aria-label="Seleccionar ${esc(p.name)}">${ic('plus',18)}</button></div></article>`).join('')||'<div class="notice">No hay combos publicados.</div>'}</div>
     </section>
     ${homeStores()}
-    <p class="home-disclaimer">Prototipo de Pollos B3. Imágenes, nombres comerciales, precios, combos y ubicaciones sujetos a confirmación antes de la publicación.</p>
+
   </div>`;
 }
 function card(p,index=-1){const inactive=promotionOutsideSchedule(p),blocked=promotionNotPurchasable(p);return `<article class="item" style="${inactive?'filter:grayscale(1);opacity:.62;':''}" ${blocked?'':'data-product="'+esc(p.id)+'"'}><div class="item-picture">${img(p,'',index>=0&&index<2)}<span>${inactive?'DESACTIVADO':p.isPublished?'Publicado':'Referencial'}</span></div><div class="item-text"><strong>${esc(p.name)}</strong>${inactive?'<small style="color:#b91c1c;font-weight:800">DESACTIVADO · Fuera del horario de promoción</small>':''}<div class="item-bottom"><b>${p.disabled?'Consultar':cash(p.price)}</b><button data-quick="${p.id}" ${blocked?'disabled':''} aria-label="Agregar ${esc(p.name)}">${ic('plus',20)}</button></div></div></article>`}
-function carta(){const term=(st.search||'').toLocaleLowerCase('es-PE');const list=products.filter(p=>(st.category==='Todos'||categoryMatches(p,st.category))&&(!term||(p.name+' '+p.desc+' '+p.cat).toLocaleLowerCase('es-PE').includes(term))).sort((a,b)=>{const pa=Number(a.price),pb=Number(b.price);return (Number.isFinite(pa)?pa:Infinity)-(Number.isFinite(pb)?pb:Infinity)||String(a.name||'').localeCompare(String(b.name||''),'es-PE')});return `<div class="carta"><h1>La carta</h1><p>Elige lo que más te gusta.</p><div class="filters">${menuCategories.map(c=>`<button data-filter="${esc(c)}" class="${c===st.category?'selected':''}">${esc(c)}</button>`).join('')}</div><div class="search-feedback">${st.search?`Resultados para «${esc(st.search)}» · <button data-clearsearch="1">Limpiar búsqueda</button>`:''}</div><div class="cards">${list.map((p,i)=>card(p,i)).join('')||'<p class="search-empty">No encontramos productos en esta demostración.</p>'}</div><p class="smallprint">Los productos de muestra son referenciales; los productos publicados se identifican en cada tarjeta. No hay pedidos ni cobros reales habilitados.</p></div>`}
+function carta(){const term=(st.search||'').toLocaleLowerCase('es-PE');const list=products.filter(p=>(st.category==='Todos'||categoryMatches(p,st.category))&&(!term||(p.name+' '+p.desc+' '+p.cat).toLocaleLowerCase('es-PE').includes(term))).sort((a,b)=>{const pa=Number(a.price),pb=Number(b.price);return (Number.isFinite(pa)?pa:Infinity)-(Number.isFinite(pb)?pb:Infinity)||String(a.name||'').localeCompare(String(b.name||''),'es-PE')});return `<div class="carta"><h1>La carta</h1><p>Elige lo que más te gusta.</p><div class="filters">${menuCategories.map(c=>`<button data-filter="${esc(c)}" class="${c===st.category?'selected':''}">${esc(c)}</button>`).join('')}</div><div class="search-feedback">${st.search?`Resultados para «${esc(st.search)}» · <button data-clearsearch="1">Limpiar búsqueda</button>`:''}</div><div class="cards">${list.map((p,i)=>card(p,i)).join('')||'<p class="search-empty">No encontramos productos con estos filtros.</p>'}</div></div>`}
 let b3OrdersFilter='all';
 function b3OrderStatus(o){
  const code=String(o.status||'');
@@ -3095,9 +3095,9 @@ function tickB3Splash(){
  updateB3SplashProgress(Math.min(95,1+Math.floor(94*(performance.now()-b3SplashStarted)/2750)));
  if(b3SplashProgress<95)b3SplashFrame=requestAnimationFrame(tickB3Splash);
 }
+function installedAppVersion(){try{return String(window.AndroidBridge?.getAppVersion?.()||"")}catch(e){return ""}}
 function splash(){
- let version="";
- try{version=String(window.AndroidBridge?.getAppVersion?.()||"")}catch(e){}
+ const version=installedAppVersion();
  return `<div class="splash b3-splash" style="background:#100b08;display:grid;place-items:center;position:relative;overflow:hidden;padding:0" aria-label="Pollos B3">
  <div style="position:relative;width:min(100vw,56.28dvh);aspect-ratio:941/1672;max-width:100%;background:#100b08;overflow:hidden">
   <img src="images/pollosb3-header-logo.png" alt="Pollos B3" style="position:absolute;left:10%;top:23%;width:80%;height:40%;object-fit:contain">
@@ -4884,7 +4884,7 @@ function chat(){
 }
 function about(){return `<div class="page about b3-about-new">${heading('Sobre la app','app')}
  <div class="about-copy"><h2>Pollos B3</h2><p>La aplicación móvil para conocer la carta, consultar locales y preparar pedidos de Delivery o recojo.</p>
- <div class="b3-about-facts"><div><strong>Aplicación</strong><span>Pollos B3 · Android</span></div><div><strong>Versión</strong><span>Versión Android instalada</span></div><div><strong>API del administrador</strong><span>${esc(API_BASE?new URL(API_BASE).hostname:'No configurada')}</span></div><div><strong>Estado</strong><span>Disponibilidad sujeta a la configuración publicada y confirmación de la sede</span></div></div>
+ <div class="b3-about-facts"><div><strong>Aplicación</strong><span>Pollos B3 · Android</span></div><div><strong>Versión</strong><span>${esc(installedAppVersion()||"No disponible")}</span></div><div><strong>API del administrador</strong><span>${esc(API_BASE?new URL(API_BASE).hostname:'No configurada')}</span></div><div><strong>Estado</strong><span>Disponibilidad sujeta a la configuración publicada y confirmación de la sede</span></div></div>
  <p class="b3-about-owner">Pollos B3 · Todos los derechos reservados.</p></div>
  <div class="b3-about-credit"><p>Desarrollo tecnológico</p><img src="images/integra-b2g-new.webp" alt="INTEGRA B2G" loading="lazy"><strong>INTEGRA B2G</strong><span>Soluciones tecnológicas para Pollos B3</span></div>
  </div>`}
