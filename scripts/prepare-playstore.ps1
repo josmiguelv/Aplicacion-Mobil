@@ -71,6 +71,8 @@ try {
     if (-not (Get-Command jarsigner -ErrorAction SilentlyContinue)) { throw 'JDK jarsigner not found.' }
     Request-Secret 'B3_UPLOAD_STORE_PASSWORD' 'Keystore password'
     Request-Secret 'B3_UPLOAD_KEY_PASSWORD' 'Key password'
+    if (-not (Get-Command keytool -ErrorAction SilentlyContinue)) { throw 'JDK keytool not found.' }
+    Run-Checked 'keytool' @('-list','-keystore',$env:B3_UPLOAD_KEYSTORE,'-alias',$env:B3_UPLOAD_KEY_ALIAS,'-storepass:env','B3_UPLOAD_STORE_PASSWORD')
     Run-Checked '.\gradlew.bat' @('--no-daemon',':app:lintRelease',':app:assembleRelease',':app:bundleRelease')
     $bundle = Get-Item 'app/build/outputs/bundle/release/app-release.aab'
     # Inspect actual packaged dependencies, not just the Java source tree.
