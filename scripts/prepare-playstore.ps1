@@ -1,6 +1,6 @@
 # Pollos B3 — local release preflight. No uploads/deploys.
 [CmdletBinding()]
-param([switch]$Release)
+param([switch]$Release, [string]$BundletoolJar = "$env:USERPROFILE\PollosB3-Tools\bundletool-all-1.18.3.jar")
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
@@ -8,7 +8,7 @@ $temporarySecrets = @()
 $signingNames = @('B3_UPLOAD_KEYSTORE','B3_UPLOAD_KEY_ALIAS','B3_UPLOAD_STORE_PASSWORD','B3_UPLOAD_KEY_PASSWORD')
 $originalSigning = @{}
 foreach ($name in $signingNames) { $originalSigning[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
-$requires16KiBVerification = $false
+
 function Run-Checked([string]$program, [string[]]$arguments) {
     & $program @arguments
     if ($LASTEXITCODE -ne 0) { throw "$program failed (exit $LASTEXITCODE)." }
@@ -122,17 +122,41 @@ try {
             }
         } finally { $archive.Dispose() }
 
-        $requires16KiBVerification = $true
-        Write-Warning '16 KiB certification pending: verify native ELF segments and bundletool-generated APKs before publication.'
+
     }
 
     $verify = & jarsigner '-J-Duser.language=en' '-J-Duser.country=US' -verify $bundle.FullName 2>&1
     if ($LASTEXITCODE -ne 0 -or ($verify | Out-String) -notmatch '(?im)^\s*jar verified\.') { throw 'AAB signature verification failed.' }
     Get-FileHash $bundle.FullName -Algorithm SHA256
     Write-Host "Signed bundle: $($bundle.FullName)"
-    if ($requires16KiBVerification) {
-        throw 'AAB signature verified, but 16 KiB native-library certification is still pending. Do not upload this AAB to Google Play.'
-    }
+    if (-not (Test-Path $BundletoolJar -PathType Leaf)) { throw 'Bundletool missing; install official bundletool 1.18.3 or supply -BundletoolJar.' }
+    $BundletoolJar = (Resolve-Path $BundletoolJar).Path
+    Run-Checked 'java' @('-jar',$BundletoolJar,'validate',"--bundle=$($bundle.FullName)")
+    $config = & java -jar $BundletoolJar dump config "--bundle=$($bundle.FullName)"
+    if ($LASTEXITCODE -ne 0) { throw 'Bundletool dump config failed.' }
+    if ($nativeLibraries.Count -gt 0 -and ($config | Out-String) -notmatch 'PAGE_ALIGNMENT_16K') { throw 'AAB does not request 16 KiB alignment.' }
+    $zipalign = Join-Path $sdk 'build-tools\36.0.0\zipalign.exe'
+    if (-not (Test-Path $zipalign -PathType Leaf)) { throw 'Install Android Build Tools 36.0.0.' }
+    $work = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+    New-Item -ItemType Directory -Path $work | Out-Null
+    try {
+        foreach ($mode in @('universal','default')) {
+            $apks = Join-Path $work "$mode.apks"
+            Run-Checked 'java' @('-jar',$BundletoolJar,'build-apks',"--bundle=$($bundle.FullName)","--output=$apks","--mode=$mode")
+            $archive = [System.IO.Compression.ZipFile]::OpenRead($apks)
+            try {
+                $entries = @($archive.Entries | Where-Object { $_.FullName.EndsWith('.apk') })
+                if ($entries.Count -eq 0) { throw 'No APKs generated.' }
+                foreach ($entry in $entries) {
+                    $apk = Join-Path $work 'check.apk'
+                    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$apk,$true)
+                    Run-Checked $zipalign @('-c','-P','16','4',$apk)
+                    Write-Host "PASS: 16 KiB APK alignment: $($entry.FullName)"
+                }
+            } finally { $archive.Dispose() }
+        }
+    } finally { Remove-Item -LiteralPath $work -Recurse -Force }
+    Write-Host 'PASS: static 16 KiB checks. Runtime QA and publication approval remain mandatory.'
     Write-Host 'NOT published. Verify bundletool, 16 KiB, Firebase certificates, legal workflow and physical QA before uploading.'
 } finally {
     foreach ($name in $signingNames) {
